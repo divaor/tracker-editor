@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { expandTyped, expandOnServer, folderVariables, findVariable, isPathValue } = require('../electron/typedPaths.cjs');
+const { expandTyped, expandOnServer, folderVariables, findVariable, isPathValue, cleanVars, isTerminalValue } = require('../electron/typedPaths.cjs');
 
 const WINDOWS = {
   USERPROFILE: 'C:\\Users\\Ana Ruiz',
@@ -125,4 +125,43 @@ test('on a server: ~ and $HOME are its home', () => {
   assert.equal(expandOnServer('/var/www', '/home/me'), '/var/www');
   assert.equal(expandOnServer('~other/x', '/home/me'), '~other/x', 'another user’s home is not known');
   assert.equal(expandOnServer('$HOMEBREW/x', '/home/me'), '$HOMEBREW/x');
+});
+
+// Variables of Tinta's own terminals: a shell says the ones a command line set that hold a
+// path (shellHooks.cjs), the page gives them (`vars`), and they come before the environment.
+test('terminal variables: $name, ${name}, $env:name before the environment; which were used', () => {
+  const vars = { n: 'D:\\work\\reports\\2026-11', out: 'D:\\work\\reports\\2026-11\\out.txt', 'env:BUILD_DIR': 'D:\\build', HOME: 'D:\\elsewhere' };
+  assert.deepEqual(expandTyped('$n\\out.txt', { ...win, vars }), { path: 'D:\\work\\reports\\2026-11\\out.txt', expanded: true, used: ['n'] });
+  assert.equal(expandTyped('${n}/sub/x.log', { ...win, vars }).path, 'D:\\work\\reports\\2026-11\\sub\\x.log', '${name} and / made \\');
+  assert.equal(expandTyped('$N\\x', { ...win, vars }).path, 'D:\\work\\reports\\2026-11\\x', 'without case (PowerShell)');
+  assert.deepEqual(expandTyped('$env:BUILD_DIR\\bin', { ...win, vars }), { path: 'D:\\build\\bin', expanded: true, used: ['env:BUILD_DIR'] });
+  assert.equal(expandTyped('${env:build_dir}', { ...win, vars }).path, 'D:\\build');
+  assert.equal(expandTyped('$HOME\\x', { ...win, vars }).path, 'D:\\elsewhere\\x', 'a terminal’s own before the environment’s');
+  assert.equal(expandTyped('%HOME%\\x', { ...win, vars }).path, 'C:\\Users\\Ana Ruiz\\x', '%NAME% is the environment’s only');
+  assert.equal(expandTyped('$out', { ...win, vars }).path, 'D:\\work\\reports\\2026-11\\out.txt', 'a file');
+  assert.deepEqual(expandTyped('$USERPROFILE\\$n', { ...win, vars }).used, ['n'], 'inside a path by its own name');
+  // POSIX (bash, zsh, fish): names with case.
+  const pvars = { reports: '/srv/reports', Reports: '/srv/Other' };
+  assert.equal(expandTyped('$reports/out.txt', { ...posix, vars: pvars }).path, '/srv/reports/out.txt');
+  assert.equal(expandTyped('$Reports/out.txt', { ...posix, vars: pvars }).path, '/srv/Other/out.txt', 'as written first');
+  assert.equal(expandTyped('$REPORTS/x', { ...posix, vars: pvars }).path, '/srv/reports/x', 'then without case');
+  // A PowerShell value of ~\x is this computer's home.
+  assert.equal(expandTyped('$d\\a', { ...win, vars: { d: '~\\docs' } }).path, 'C:\\Users\\Ana Ruiz\\docs\\a');
+});
+
+test('terminal variables: a name not known says the nearest, terminal ones too; nothing else is taken', () => {
+  const vars = { reports: '/srv/reports' };
+  assert.deepEqual(expandTyped('$reprots/x', { ...posix, vars }), { problem: 'No folder variable $reprots; did you mean $reports?' });
+  assert.deepEqual(expandTyped('$env:BUILDDIR', { ...win, vars: { 'env:BUILD_DIR': 'D:\\build' } }), { problem: 'No folder variable $env:BUILDDIR; did you mean $env:BUILD_DIR?' });
+  // What the page gives is checked: names a shell writes, values one absolute path, 200 at most.
+  assert.deepEqual(
+    cleanVars({ n: 'D:\\x', 'bad name': '/x', 'a;b': '/x', tok: 'ghp_abc', rel: 'docs/x', list: '/a\n/b', unc: '\\\\nas\\share\\x', home: '~/x', 'env:X': '/opt/x', 'other:X': '/x' }),
+    { n: 'D:\\x', unc: '\\\\nas\\share\\x', home: '~/x', 'env:X': '/opt/x' },
+  );
+  assert.deepEqual(cleanVars(null), {});
+  assert.deepEqual(cleanVars(['/x']), {});
+  const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`v${i}`, `/x/${i}`]));
+  assert.equal(Object.keys(cleanVars(many)).length, 200);
+  assert.equal(isTerminalValue('x'.repeat(1025)), false);
+  assert.equal(expandTyped('$tok/x', { ...posix, vars: { tok: 'ghp_abc' } }).problem, 'No folder variable $tok.', 'a value that is not a path is never used');
 });

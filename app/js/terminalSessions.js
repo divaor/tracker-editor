@@ -7,6 +7,7 @@
 // Below: Terminals tabs (0.54), sessions in a tab of their own brought back as they were, and the
 // sessions saved by name (settings `terminalSessions`).
 import { loginCommand } from './sshCommand.js';
+import { cleanVars } from './terminalPaths.js';
 
 /** At most this many recent terminals are kept, and this many in a session. */
 export const MAX_RECENT = 12;
@@ -105,7 +106,9 @@ export function sessionSummary(entries, opts) {
 // saved session it was opened from or saved as) }. Each terminal is an entry plus `id` (its key in
 // the tab, and its kept output's), `kind` (its shell's: 'posix', 'powershell', 'cmd', 'wsl'),
 // `running` (the login it was running when last seen, as its shell said: only ssh, mosh, et and
-// telnet lines are kept, sshCommand.js) and `tmux` (it ran in tmux on its server: it attaches again).
+// telnet lines are kept, sshCommand.js), `tmux` (it ran in tmux on its server: it attaches again) and
+// `vars` (the path variables its shell said, [{ name, value, at }]: it still knows them when it comes
+// back, as remembered ones, though its new shell does not have them).
 // Its output (the last lines, with their colors) is kept apart, in kv (terminalsTabs.js), never
 // in the record nor in a saved session.
 
@@ -130,7 +133,8 @@ export function cleanTabTerminal(t) {
   if (!e || typeof t.id !== 'string' || !TERM_ID.test(t.id)) return null;
   const kind = SHELL_KINDS.includes(t.kind) ? t.kind : '';
   const running = keptLogin(t.running, kind);
-  return { id: t.id, ...e, ...(kind ? { kind } : {}), ...(running ? { running } : {}), ...(t.tmux && e.keep ? { tmux: true } : {}) };
+  const vars = cleanVars(t.vars);
+  return { id: t.id, ...e, ...(kind ? { kind } : {}), ...(running ? { running } : {}), ...(t.tmux && e.keep ? { tmux: true } : {}), ...(vars.length ? { vars } : {}) };
 }
 
 function cleanTabTerminals(list) {
@@ -184,7 +188,7 @@ export function cleanTabRecord(c) {
 export function tabTerminalOf(s) {
   if (!s) return null;
   const shell = s.connId === 'local' ? s.profile || s.shellId || '' : '';
-  return cleanTabTerminal({ id: s.key, connId: s.connId, cwd: s.cwdNow || s.cwd || '', shell, name: s.name || '', keep: s.keep || '', kind: s.shell || '', running: s.running?.command || s.offer?.line || '', tmux: Boolean(s.tmux) });
+  return cleanTabTerminal({ id: s.key, connId: s.connId, cwd: s.cwdNow || s.cwd || '', shell, name: s.name || '', keep: s.keep || '', kind: s.shell || '', running: s.running?.command || s.offer?.line || '', tmux: Boolean(s.tmux), vars: Object.values(s.vars ?? {}) });
 }
 
 /** What a tab's record takes from its terminals now (in their order) and its tabs' state: { terminals, layout }. */

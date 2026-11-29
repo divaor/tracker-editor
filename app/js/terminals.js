@@ -6,17 +6,26 @@
 // the folder the shell says it is in (OSC 7 / 9;9 / 633, oscCwd: shells on this computer are
 // started so they say it), else the one it was opened in.
 // The tabs' order, the one in use and the panel split in two follow terminalTabs.js.
+// Paths in the output are links too (terminalPaths.js, setPathHandler): C:\…, /…, ~/…, "…" with
+// spaces, $n\x with a variable the shell said (terminalVariable: `s.vars`, which Ctrl+P uses too:
+// terminalVariables), relative ones from the shell's folder. What an ssh login run in a terminal
+// prints is marked as that login's (`s.logins`: buffer markers from its line to the next prompt),
+// so its POSIX paths open on that server.
 // Each terminal has a host: the panel (PANEL), or a Terminals tab (its id: terminalsTabs.js),
 // each with its own tabs' state; a terminal moves between them keeping its shell (moveTerminalTo).
 import { isKeyFor } from './keys.js';
 import { outputTail } from './errorHelp.js';
 import { findFileRefs } from './fileRefs.js';
+import { cleanVars, findTerminalPaths, formOf } from './terminalPaths.js';
+import { loginWithin } from './sshCommand.js';
 import { getSettings, resolvedTheme } from './settings.js';
-import { addTab, closeTab, commandEnded, commandLine, commandStarted, EMPTY_TABS, endMark, fromWsl, moveTab, oscCwd, shown, splitTab, unsplit, useTab } from './terminalTabs.js';
+import { addTab, closeTab, commandEnded, commandLine, commandStarted, EMPTY_TABS, endMark, fromWsl, moveTab, oscCwd, shown, splitTab, terminalVariable, unsplit, useTab, withVariable } from './terminalTabs.js';
 
 let lib = null; // { Terminal, FitAddon, SerializeAddon }
 // { key, host, id, connId, cwd, cwdNow, label, name, title, term, fit, el, exited, code, starting, shell (its kind), shellId, profile, profileLabel, distro, runner, task,
-//   nonce, running ({ command, at }: what its shell said it runs, until the command ends), offer (a login it ran before it came back: sshCommand.js), writes (output counter) }
+//   nonce, running ({ command, at }: what its shell said it runs, until the command ends), offer (a login it ran before it came back: sshCommand.js), writes (output counter),
+//   vars ({ name: { name, value, at, remembered? } }: the path variables its shell said; remembered: kept from before it came back),
+//   logins ([{ start, end (xterm markers), login }]: the output of ssh logins run in it) }
 const sessions = [];
 const listeners = new Set();
 /** The panel's host; a Terminals tab's is its id. */
@@ -27,6 +36,7 @@ let lastSize = { cols: 100, rows: 24 };
 let onToggle = () => {};
 let onKey = () => false;
 let onRef = null;
+let onPath = null;
 let lastFocused = null;
 
 const bridge = () => window.desktop?.terminal;
@@ -102,6 +112,80 @@ export function setKeyHandler(fn) {
 export function setRefHandler(fn) {
   onRef = fn;
 }
+/**
+ * What a click on a path in a terminal does (paths and "file:line" both, when set): `fn(found,
+ * session, { login })`, found from findTerminalPaths ({ path, form, name?, line?, column? });
+ * `login`: the ssh login (sshCommand.js) whose output it is, or null.
+ */
+export function setPathHandler(fn) {
+  onPath = fn;
+}
+
+/** A terminal's name for a line ("PowerShell · reports"): its own, else its shell (or place) and folder. */
+export function terminalLabel(s) {
+  if (!s) return '';
+  if (s.name) return s.name;
+  const folder = terminalFolder(s).replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  return [s.connId === 'local' ? s.profileLabel || 'This computer' : s.label || 'Terminal', folder].filter(Boolean).join(' · ');
+}
+
+/**
+ * The path variables Tinta's terminals on this computer said (`$n` after `$n = 'D:\work'`), for
+ * Ctrl+P and links: { vars: { name: value }, from: { name: { label, remembered, key } } }. The
+ * terminal `prefer` (by default the one typed in last) first, then the others by how recently one
+ * of theirs was set; a name once (the first wins).
+ */
+export function terminalVariables({ prefer = focusedTerminal() } = {}) {
+  const latest = (s) => Math.max(0, ...Object.values(s.vars ?? {}).map((v) => v.at || 0));
+  const others = sessions.filter((s) => s !== prefer).sort((a, b) => latest(b) - latest(a));
+  const vars = {};
+  const from = {};
+  for (const s of [prefer, ...others]) {
+    if (!s || s.connId !== 'local') continue;
+    for (const v of Object.values(s.vars ?? {}).sort((a, b) => (b.at || 0) - (a.at || 0))) {
+      if (Object.hasOwn(vars, v.name)) continue;
+      vars[v.name] = v.value;
+      from[v.name] = { label: terminalLabel(s), remembered: Boolean(v.remembered), key: s.key };
+    }
+  }
+  return { vars, from };
+}
+
+// The ssh login whose output buffer row `row` is (its line said by the shell, to the next prompt).
+function loginAt(s, row) {
+  const last = s.logins.at(-1);
+  if (s.term.buffer.active.type === 'alternate') return last && !last.end ? last.login : null;
+  for (let i = s.logins.length - 1; i >= 0; i--) {
+    const l = s.logins[i];
+    if (l.start.isDisposed) continue;
+    const end = l.end && !l.end.isDisposed ? l.end.line : Infinity;
+    if (row >= l.start.line && row < end) return l.login;
+  }
+  return null;
+}
+
+// A line as the screen wraps it: the rows of the logical line holding row `y` (0-based), each
+// { y, text, at } (`at`: where its text starts in the whole), and the whole text.
+function logicalRows(buffer, y) {
+  let start = y;
+  while (start > 0 && buffer.getLine(start)?.isWrapped && y - start < 20) start--;
+  let end = y;
+  while (end + 1 < buffer.length && buffer.getLine(end + 1)?.isWrapped && end - start < 40) end++;
+  const rows = [];
+  let at = 0;
+  for (let r = start; r <= end; r++) {
+    const line = buffer.getLine(r);
+    const text = line ? line.translateToString(r === end) : '';
+    rows.push({ y: r, text, at });
+    at += text.length;
+  }
+  return { rows, text: rows.map((r) => r.text).join('') };
+}
+// A place in the whole text as a cell on the screen (1-based, as xterm's links take it).
+const cellOf = (rows, i) => {
+  const row = rows.findLast((r) => r.at <= i) ?? rows[0];
+  return { x: i - row.at + 1, y: row.y + 1 };
+};
 
 // Light: xterm's own colors are made for a dark screen (bright green and yellow nearly vanish on
 // white, and prompts are bold, which draws them bright), so each has a darker shade here, all at
@@ -260,10 +344,24 @@ const pasteInto = (term) => navigator.clipboard.readText().then((text) => text &
  * Opens a terminal on a server (an SFTP connection's id) or on this computer ('local'),
  * in `cwd` when given. Resolves with the session once its shell runs (or shows why it did not).
  */
+const coarse = () => globalThis.matchMedia?.('(pointer: coarse)').matches ?? false;
+const MOD_CLICK = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? 'Cmd+click' : 'Ctrl+click';
+// A path link opens with Ctrl (Cmd) held, or a tap where there is no Ctrl.
+const opensPath = (e) => Boolean(e?.ctrlKey || e?.metaKey) || coarse() || window.desktop?.platform === 'android';
+
+// A marker on the row the cursor is on now (xterm keeps it on its row as the output scrolls), or null.
+function markHere(term) {
+  try {
+    return term.registerMarker(0) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** A name for a terminal kept on a server (its tmux session there). */
 export const keptName = () => `te-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 8)}`;
 
-export async function openTerminal(connId, { cwd = '', label = 'Terminal', runner = false, shell = null, task = '', keep = '', host = PANEL, key = '', name = '', restore = null, offer = null } = {}) {
+export async function openTerminal(connId, { cwd = '', label = 'Terminal', runner = false, shell = null, task = '', keep = '', host = PANEL, key = '', name = '', restore = null, offer = null, vars = null } = {}) {
   if (!bridge()) throw new Error('Terminals work in the desktop app.');
   const { Terminal, FitAddon, SerializeAddon } = await load();
   wire();
@@ -295,6 +393,9 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     key: /^t[a-z0-9]{1,32}$/.test(key) && !byKey(key) ? key : `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     host, id: null, connId, cwd, cwdNow: '', label, name: String(name ?? '').trim().slice(0, 60), title: '', term, fit, serialize, el: null, exited: false, code: null, starting: false, typed: '', runner, task, shellId, integrated: false, waiters: [], keep: kept, tmux: false,
     nonce: '', running: null, offer: offer ?? null, writes: 0,
+    // A Terminals tab's terminal brought back knows the variables its shell said before (its new shell does not have them).
+    vars: Object.fromEntries(cleanVars(vars).map((v) => [v.name, { ...v, remembered: true }])),
+    logins: [],
   };
   // Its output from before, then a line saying where the new shell starts.
   if (restore?.text) term.write(`${restore.text}\x1b[0m\r\n\x1b[2m${restore.note || '— Restored —'}\x1b[0m\r\n`);
@@ -325,13 +426,32 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     const end = commandEnded(data);
     if (end) {
       s.prompted = true;
+      // A login's output ends at the prompt after it.
+      const open = s.logins.at(-1);
+      if (open && !open.end) open.end = markHere(term) ?? { line: term.buffer.normal.baseY + term.buffer.normal.cursorY, isDisposed: false };
       if (s.running) (s.running = null), changed();
       for (const w of s.waiters.splice(0)) w(end);
       return true;
     }
+    // A variable the line set that holds a path (with its shell's nonce).
+    const said = terminalVariable(data, s.nonce);
+    if (said) {
+      s.vars = withVariable(s.vars, said, { nocase: s.shell === 'powershell' });
+      changed();
+      return true;
+    }
     const line = commandLine(data, s.nonce);
     if (line !== null || commandStarted(data)) {
-      if (line !== null) s.running = { command: line, at: Date.now() };
+      if (line !== null) {
+        s.running = { command: line, at: Date.now() };
+        // An ssh login (also inside a pipeline): what it prints, to the next prompt, is that server's.
+        const login = loginWithin(line, { kind: s.shell === 'powershell' || s.shell === 'cmd' ? s.shell : 'posix' });
+        const start = login && markHere(term);
+        if (start) {
+          s.logins.push({ start, end: null, login });
+          for (const old of s.logins.splice(0, Math.max(0, s.logins.length - 20))) (old.start.dispose?.(), old.end?.dispose?.());
+        }
+      }
       else s.running ??= { command: '', at: Date.now() };
       // Something runs now: the line it ran before it came back is not offered any more.
       s.offer = null;
@@ -359,18 +479,32 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     s.title = title;
     changed();
   });
-  // "file:line" (compilers, stack traces) opens the file there; Ctrl+click, or a click.
+  // "file:line" (compilers, stack traces) opens the file there: a click (as always). A path opens the
+  // file or folder with Ctrl+click (Cmd on a Mac; a tap on a touch screen): prompts show the folder,
+  // and a click into the terminal to type there must not open it. A line the screen wraps is read whole.
   term.registerLinkProvider({
     provideLinks(y, callback) {
-      const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
-      const refs = onRef ? findFileRefs(line) : [];
+      if (!onRef && !onPath) return callback(undefined);
+      const { rows, text } = logicalRows(term.buffer.active, y - 1);
+      const refs = findFileRefs(text);
+      const paths = onPath ? findTerminalPaths(text, { vars: s.vars, nocase: s.shell === 'powershell' }).filter((p) => !refs.some((r) => p.from < r.to && p.to > r.from)) : [];
+      const login = () => loginAt(s, rows[0].y);
+      const links = [
+        ...refs.map((ref) => ({ from: ref.from, to: ref.to, activate: () => (onPath ? onPath({ path: ref.path, form: formOf(ref.path), line: ref.line, column: ref.column }, s, { login: login() }) : onRef?.(ref, s)) })),
+        ...paths.map((p) => ({ from: p.from, to: p.to, path: true, activate: (e) => (opensPath(e) ? onPath?.(p, s, { login: login() }) : undefined) })),
+      ]
+        .map((l) => ({ ...l, start: cellOf(rows, l.from), end: cellOf(rows, l.to - 1) }))
+        // The links on this row (a long one goes over several).
+        .filter((l) => l.start.y <= y && l.end.y >= y);
       callback(
-        refs.length
-          ? refs.map((ref) => ({
-              range: { start: { x: ref.from + 1, y }, end: { x: ref.to, y } },
-              text: line.slice(ref.from, ref.to),
+        links.length
+          ? links.map((l) => ({
+              range: { start: l.start, end: l.end },
+              text: text.slice(l.from, l.to),
               decorations: { underline: true, pointerCursor: true },
-              activate: () => onRef?.(ref, s),
+              activate: l.activate,
+              // What opens it, said where the pointer is.
+              ...(l.path && !coarse() ? { hover: () => s.el && (s.el.title = `${MOD_CLICK} to open`), leave: () => s.el && (s.el.title = '') } : {}),
             }))
           : undefined,
       );

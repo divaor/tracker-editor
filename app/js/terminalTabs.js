@@ -171,7 +171,53 @@ export function commandLine(data, nonce) {
   const parts = String(data ?? '').split(';');
   if (parts[0] !== 'E' || parts.length !== 3 || !nonce || parts[2] !== nonce) return null;
   if (parts[1].length > 8192) return null;
-  return parts[1].replace(/\\(?:\\|x([0-9a-fA-F]{2}))/g, (_, hex) => (hex ? String.fromCharCode(parseInt(hex, 16)) : '\\'));
+  return unescaped(parts[1]);
+}
+
+// VS Code's escapes in OSC 633: \\ for a backslash, \xHH for ; and control characters.
+const unescaped = (text) => text.replace(/\\(?:\\|x([0-9a-fA-F]{2}))/g, (_, hex) => (hex ? String.fromCharCode(parseInt(hex, 16)) : '\\'));
+
+/**
+ * Whether a variable's value is one absolute path, of any platform: C:\…, \\server\share…, /…, or
+ * ~ and ~/… (PowerShell keeps a ~ as typed); at most 1024 characters, no control characters.
+ */
+export function isPathValue(value) {
+  if (typeof value !== 'string' || !value || value.length > 1024 || /[\u0000-\u001f\u007f]/.test(value)) return false;
+  return /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]|\/(?!\/)|~(?:$|[\\/]))/.test(value);
+}
+
+/**
+ * OSC 633's data when a shell says a variable the line it ran set holds a path
+ * ("P;TintaVar=<name>=<value>;<nonce>", the value escaped as commandLine's; shellHooks.cjs):
+ * { name, value } when the nonce is its shell's, the name one a shell writes ("n", "env:NAME" from
+ * PowerShell) and the value one absolute path (isPathValue); else null. Nothing else is believed.
+ */
+export function terminalVariable(data, nonce) {
+  const parts = String(data ?? '').split(';');
+  if (parts[0] !== 'P' || parts.length !== 3 || !nonce || parts[2] !== nonce || parts[1].length > 4200) return null;
+  const m = /^TintaVar=((?:env:)?[A-Za-z_]\w{0,79})=(.*)$/.exec(parts[1]);
+  if (!m) return null;
+  const value = unescaped(m[2]);
+  return isPathValue(value) ? { name: m[1], value } : null;
+}
+
+/** At most this many variables are kept per terminal (the ones set longest ago go first). */
+export const MAX_TERMINAL_VARS = 50;
+
+/**
+ * A terminal's variables with `v` ({ name, value }) set at `at`: { name: { name, value, at,
+ * remembered? } } ("env:NAME" apart from "name"; `nocase`: PowerShell's, so "N" takes the place of
+ * "n"), at most MAX_TERMINAL_VARS. A variable said again is not remembered any more.
+ */
+export function withVariable(vars, v, { at = Date.now(), nocase = false } = {}) {
+  const next = { ...(vars ?? {}) };
+  for (const k of Object.keys(next)) if (k === v.name || (nocase && k.toLowerCase() === v.name.toLowerCase())) delete next[k];
+  next[v.name] = { name: v.name, value: v.value, at };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_TERMINAL_VARS) {
+    for (const k of keys.sort((a, b) => next[a].at - next[b].at).slice(0, keys.length - MAX_TERMINAL_VARS)) delete next[k];
+  }
+  return next;
 }
 
 /** Whether OSC 633's data says a command starts ("C"; "E;…" comes just before it). */

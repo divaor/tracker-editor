@@ -206,22 +206,26 @@ ipcMain.handle('disk:take-pasted', guard((_e, paths) => {
 // A path pasted as text or typed in quick open: the page names it, so a file or folder it
 // cannot reach yet opens only after the person says so in a native dialog naming it.
 // Its environment variables and ~ are expanded first (typedPaths.cjs: only variables holding a
-// path), so the dialog names the folder they mean.
+// path), so the dialog names the folder they mean. The page may give the variables its own
+// terminals said ($n after `$n = 'D:\\work'`; `vars`, checked by typedPaths.cleanVars): used before
+// the environment's, granting nothing by themselves.
 const typedPaths = require('./typedPaths.cjs');
-const expandTyped = (typed) => {
+const expandTypedWith = (typed, vars) => {
   if (typeof typed !== 'string' || !typed.trim() || typed.length > 1024) throw new Error('That is not a path.');
-  const out = typedPaths.expandTyped(typed, { env: process.env, platform: process.platform, home: os.homedir(), exists: (p) => fs.existsSync(p) });
+  const out = typedPaths.expandTyped(typed, { env: process.env, platform: process.platform, home: os.homedir(), exists: (p) => fs.existsSync(p), vars });
   if (out.problem) throw new Error(out.problem);
   if (!path.isAbsolute(out.path)) throw new Error('Give the whole path (C:\\… or /…).');
-  return out.path;
+  return out;
 };
+const expandTyped = (typed, vars) => expandTypedWith(typed, vars).path;
 // Where a typed path goes, for quick open's row while typing: nothing is allowed by it. `base` is
 // the folder to list for completing the last part (`part`), listed by folder:list only when the
 // page reaches it already (`reachable`).
-ipcMain.handle('disk:expand-typed', guard((_e, typed) => {
+ipcMain.handle('disk:expand-typed', guard((_e, typed, opts = {}) => {
   let full;
+  let used;
   try {
-    full = expandTyped(typed);
+    ({ path: full, used } = expandTypedWith(typed, opts?.vars));
   } catch (err) {
     return { problem: err.message };
   }
@@ -237,13 +241,19 @@ ipcMain.handle('disk:expand-typed', guard((_e, typed) => {
   const base = open ? full : path.dirname(full);
   const part = open ? '' : path.basename(full);
   const reachable = Boolean(stat(base)?.isDirectory()) && folders.allowedBy(allowedFolders, base);
-  return { path: full, exists: Boolean(s), dir: Boolean(s?.isDirectory()), base, part, reachable, sep: path.sep };
+  return { path: full, exists: Boolean(s), dir: Boolean(s?.isDirectory()), base, part, reachable, sep: path.sep, ...(used ? { used } : {}) };
 }));
-ipcMain.handle('disk:open-typed', guard(async (event, typed) => {
-  const full = expandTyped(typed);
+// `link` (a path clicked in a terminal): nothing is handed over as a launch; the page opens
+// it and shows it in Folders itself. With `link.folder` (on unless false) a file's folder is what
+// is asked about ("Open out.txt and its folder … in Tinta?") and allowed, so it can be shown too.
+ipcMain.handle('disk:open-typed', guard(async (event, typed, opts = {}) => {
+  const full = expandTyped(typed, opts?.vars);
   const [item] = shellIntegration.launchedPaths([full], { skip: 0, scheme: LINK_SCHEME });
-  if (!item) return { missing: true };
-  const reachable = folders.allowedBy(allowedFolders, item.path) || (!item.dir && allowedFiles.has(item.path));
+  if (!item) return { missing: true, path: full };
+  const link = Boolean(opts?.link) && typeof opts.link === 'object';
+  const withFolder = link && !item.dir && opts.link.folder !== false;
+  const folder = item.dir ? item.path : path.dirname(item.path);
+  const reachable = withFolder ? folders.allowedBy(allowedFolders, folder) : folders.allowedBy(allowedFolders, item.path) || (!item.dir && allowedFiles.has(item.path));
   if (!reachable) {
     const name = path.basename(item.path) || item.path;
     const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? mainWindow, {
@@ -253,10 +263,21 @@ ipcMain.handle('disk:open-typed', guard(async (event, typed) => {
       cancelId: 0,
       noLink: true,
       title: item.dir ? 'Show a folder' : 'Open a file',
-      message: item.dir ? `Show the folder ${name} in Folders?` : `Open ${name} here?`,
-      detail: `${item.path}\n\n${item.dir ? 'Tinta will be able to open and change the files in it, as with a folder you pick.' : 'It opens where it is: what you save goes to this file.'}`,
+      message: item.dir ? `Show the folder ${name} in Folders?` : withFolder ? `Open ${name} and its folder ${folder} in Tinta?` : `Open ${name} here?`,
+      detail: withFolder
+        ? `${item.path}\n\nTinta will be able to open and change the files in ${folder}, as with a folder you pick.`
+        : `${item.path}\n\n${item.dir ? 'Tinta will be able to open and change the files in it, as with a folder you pick.' : 'It opens where it is: what you save goes to this file.'}`,
     });
     if (response !== 1) return { cancelled: true };
+  }
+  if (link) {
+    if (!reachable && (item.dir || withFolder)) {
+      if (!allowedFolders.includes(folder)) {
+        allowedFolders.push(folder);
+        saveFolders();
+      }
+    } else if (!reachable) allowFile(item.path);
+    return { opened: item.dir ? 'folder' : 'file', path: item.path, dir: item.dir, folder };
   }
   takeLaunch([item]);
   return { opened: item.dir ? 'folder' : 'file', path: item.path };

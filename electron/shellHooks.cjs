@@ -6,6 +6,10 @@
 // 633;C): a Terminals tab offers to run a login it was running (ssh…) again when it comes back.
 // The nonce (TE_NONCE, taken out of the environment at once, so programs do not see it) tells
 // those from a program's output. The person's own startup files run first, as they would without it.
+// After a line that set variables, the next prompt says those holding one path (OSC
+// 633;P;TintaVar=name=value;nonce, escaped as the line): Ctrl+P's "$n\out.txt" and the terminal's
+// links know them. Only names the line assigns, only a value that is one absolute path (a POSIX one
+// that exists, or whose folder does, so a token that starts with "/" is not one): never anything else.
 // - bash, Git Bash: --init-file with a script that runs ~/.bashrc (or the login files), then
 //   adds a PROMPT_COMMAND and PS0 (the line, from the history: bash has no preexec);
 // - zsh: ZDOTDIR points at a folder whose startup files run the person's own, then add a precmd
@@ -39,6 +43,40 @@ __te_osc7() {
     esac
   done
   printf '\e]7;file://%s%s\a\e]633;D;%s\a' "${'$'}{HOSTNAME:-}" "$__te_o" "$__te_ec"
+  # A line ran (PS0 said so): the path variables it set.
+  if [[ -n "${'$'}{__te_ran:-}" ]]; then __te_ran=; __te_vars; fi
+}
+# The variables the line just run assigns (name=…, export/declare/readonly name=…; from the history,
+# as the line is) whose value now is one path: said as OSC 633;P;TintaVar=name=value;nonce.
+__te_vars() {
+  local __te_l __te_w __te_n __te_v __te_d __te_k=0 __te_seen=' ' __te_b='\\' __te_s='\x3b'
+  local -a __te_ws
+  __te_l="$(HISTTIMEFORMAT= builtin history 1)"
+  [[ "$__te_l" =~ ^[[:space:]]*[0-9]+\*?[[:space:]]+(.*)$ ]] || return 0
+  __te_l="${'$'}{BASH_REMATCH[1]}"
+  [[ "$__te_l" == *=* ]] || return 0
+  __te_l="${'$'}{__te_l//[;&|(){\}]/ }"
+  read -r -a __te_ws <<< "$__te_l"
+  (( ${'$'}{#__te_ws[@]} )) || return 0
+  for __te_w in "${'$'}{__te_ws[@]}"; do
+    [[ "$__te_w" == [A-Za-z_]*=* ]] || continue
+    __te_n="${'$'}{__te_w%%=*}"
+    [[ "$__te_n" == *[!A-Za-z0-9_]* || "$__te_n" == __te_* || "$__te_seen" == *" $__te_n "* ]] && continue
+    __te_seen+="$__te_n "
+    (( ++__te_k > 8 )) && break
+    __te_v="${'$'}{!__te_n-}"
+    [[ -n "$__te_v" && ${'$'}{#__te_v} -le 1024 && "$__te_v" != *[[:cntrl:]]* ]] || continue
+    if [[ "$__te_v" == /* ]]; then
+      __te_d="${'$'}{__te_v%/*}"
+      [[ -e "$__te_v" || ( -n "$__te_d" && -d "$__te_d" ) ]] || continue
+      # Git Bash: as Windows names it.
+      if [[ -n "${'$'}{MSYSTEM:-}" ]] && command -v cygpath >/dev/null 2>&1; then __te_v="$(cygpath -w -- "$__te_v" 2>/dev/null)"; fi
+    elif [[ -z "${'$'}{MSYSTEM:-}" || "$__te_v" != [A-Za-z]:[\\/]* ]]; then continue
+    fi
+    [[ -n "$__te_v" ]] || continue
+    __te_v="${'$'}{__te_v//\\/"$__te_b"}"; __te_v="${'$'}{__te_v//;/"$__te_s"}"
+    printf '\e]633;P;TintaVar=%s=%s;%s\a' "$__te_n" "$__te_v" "$__te_nonce"
+  done
 }
 if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
   PROMPT_COMMAND+=(__te_osc7)
@@ -58,7 +96,8 @@ __te_preexec() {
   __te_l="${'$'}{__te_l//$'\r'/"$__te_r"}"; __te_l="${'$'}{__te_l//$'\t'/"$__te_t"}"; __te_l="${'$'}{__te_l//[[:cntrl:]]/}"
   printf '\e]633;E;%s;%s\a\e]633;C\a' "$__te_l" "$__te_nonce"
 }
-[ -n "$__te_nonce" ] && PS0='$(__te_preexec)'"${'$'}{PS0:-}"
+# PS0's arithmetic runs in the shell itself (its $(…) does not): a line ran, for the prompt after it.
+[ -n "$__te_nonce" ] && PS0='$(__te_preexec)${'$'}{__te_nonce:0:$((__te_ran=1,0))}'"${'$'}{PS0:-}"
 `;
 
 // zsh reads $ZDOTDIR/.zshenv, .zprofile (login), .zshrc (interactive), .zlogin (login): each of
@@ -80,6 +119,27 @@ const ZSH_HOOK = String.raw`__te_osc7() {
     esac
   done
   printf '\e]7;file://%s%s\a\e]633;D;%s\a' "$HOST" "$o" "$ec"
+  # The line run (preexec kept it): the path variables it set.
+  if [[ -n "${'$'}{__te_line-}" ]]; then __te_vars "$__te_line"; __te_line=; fi
+}
+# The variables a line assigns (its words as zsh reads them: name=…, export/typeset name=…) whose
+# value now is one path: said as OSC 633;P;TintaVar=name=value;nonce.
+__te_vars() {
+  local l="$1" w n v d k=0 seen=' ' b='\\' sc='\x3b'
+  [[ "$l" == *=* ]] || return 0
+  for w in ${'$'}{(z)l}; do
+    [[ "$w" == [A-Za-z_]*=* ]] || continue
+    n="${'$'}{w%%=*}"
+    [[ "$n" == *[^A-Za-z0-9_]* || "$n" == __te_* || "$seen" == *" $n "* ]] && continue
+    seen+="$n "
+    (( ++k > 8 )) && break
+    v="${'$'}{(P)n-}"
+    [[ -n "$v" && ${'$'}{#v} -le 1024 && "$v" != *[[:cntrl:]]* && "$v" == /* ]] || continue
+    d="${'$'}{v%/*}"
+    [[ -e "$v" || ( -n "$d" && -d "$d" ) ]] || continue
+    v="${'$'}{v//\\/"$b"}"; v="${'$'}{v//;/"$sc"}"
+    printf '\e]633;P;TintaVar=%s=%s;%s\a' "$n" "$v" "$__te_nonce"
+  done
 }
 autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd __te_osc7 || precmd_functions+=(__te_osc7)
 # The line about to run, as typed (OSC 633;E, escaped as VS Code's integration does; its nonce says
@@ -87,6 +147,7 @@ autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd __te_osc7 || precmd
 __te_nonce="${'$'}{TE_NONCE:-}"
 unset TE_NONCE
 __te_preexec() {
+  __te_line="$1"
   local l="$1" b='\\' s='\x3b' n='\x0a' r='\x0d' t='\x09'
   l="${'$'}{l//\\/"$b"}"; l="${'$'}{l//;/"$s"}"; l="${'$'}{l//$'\n'/"$n"}"; l="${'$'}{l//$'\r'/"$r"}"; l="${'$'}{l//$'\t'/"$t"}"; l="${'$'}{l//[[:cntrl:]]/}"
   printf '\e]633;E;%s;%s\a\e]633;C\a' "$l" "$__te_nonce"
@@ -104,7 +165,7 @@ const ZSH = {
 
 // The line about to run comes to fish_preexec: escaped line by line (a command substitution would
 // split it at line breaks), the lines joined by \x0a.
-const FISH = String.raw`function __te_osc7 --on-variable PWD; printf '\e]7;file://%s%s\a' (hostname) (string escape --style=url -- $PWD); end; function __te_done --on-event fish_postexec; printf '\e]633;D;%s\a' $status; end; __te_osc7
+const FISH = String.raw`function __te_osc7 --on-variable PWD; printf '\e]7;file://%s%s\a' (hostname) (string escape --style=url -- $PWD); end; function __te_done --on-event fish_postexec; printf '\e]633;D;%s\a' $status; __te_vars $argv[1]; end; __te_osc7
 set -g __te_nonce "$TE_NONCE"; set -e TE_NONCE
 function __te_preexec --on-event fish_preexec
   test -n "$__te_nonce"; or return
@@ -114,6 +175,32 @@ function __te_preexec --on-event fish_preexec
   set parts (string replace -a -- \t '\x09' $parts)
   set parts (string replace -ra -- '[[:cntrl:]]' '' $parts)
   printf '\e]633;E;%s;%s\a\e]633;C\a' (string join '\x0a' -- $parts) $__te_nonce
+end
+# The variables the line set (set [-gxlU…] name value; not -e, -q, -n, -S) whose value now is one
+# path: said as OSC 633;P;TintaVar=name=value;nonce.
+function __te_vars
+  test -n "$__te_nonce"; or return
+  set -l parts (string match -rag '(?:^|[;|&(]|\b(?:and|or|not|begin)\s)\s*set\s+((?:-\S+\s+)*)([A-Za-z_][A-Za-z0-9_]*)' -- $argv[1])
+  set -l i 1
+  while test $i -lt (count $parts)
+    set -l opts $parts[$i]
+    set -l n $parts[(math $i + 1)]
+    set i (math $i + 2)
+    test $i -le 18; or break
+    string match -qr -- '(^|\s)(-[A-Za-z]*[eqnS]\b|--(erase|query|names|show)\b)' " $opts"; and continue
+    string match -q -- '__te_*' $n; and continue
+    set -q $n; or continue
+    test (count $$n) -eq 1; or continue
+    set -l v $$n
+    test -n "$v"; and test (string length -- "$v") -le 1024; or continue
+    string match -qr -- '[[:cntrl:]]' "$v"; and continue
+    string match -q -- '/*' "$v"; or continue
+    set -l d (string replace -r -- '/[^/]*$' '' "$v")
+    test -e "$v"; or begin; test -n "$d"; and test -d "$d"; end; or continue
+    set v (string replace -a -- '\\' '\\\\' "$v")
+    set v (string replace -a -- ';' '\x3b' "$v")
+    printf '\e]633;P;TintaVar=%s=%s;%s\a' $n "$v" $__te_nonce
+  end
 end`;
 
 // After the profile: the prompt function, wrapped so it first writes the folder (OSC 9;9,
@@ -124,8 +211,51 @@ function global:prompt {
   $code = $global:LASTEXITCODE
   $done = "$([char]27)]633;D;$(if ($ok) { 0 } elseif ($code) { $code } else { 1 })$([char]7)"
   $l = $ExecutionContext.SessionState.Path.CurrentLocation
+  # The line read before (PSConsoleHostReadLine kept it): the path variables it set.
+  if ($global:__TeLine) { $done += __TeVars $global:__TeLine; $global:__TeLine = $null }
   $s = if ($global:__TeOldPrompt) { & $global:__TeOldPrompt } else { "PS $($l.Path)> " }
   if ($l.Provider.Name -eq 'FileSystem') { $done + "$([char]27)]9;9;$([char]34)$($l.ProviderPath)$([char]34)$([char]7)" + $s } else { $done + $s }
+}
+# The variables a line assigns ($n = …, ${'$'}{n} = …, [string]$n = …, $env:N = …, Set-Variable n …; read
+# by PowerShell's own parser) whose value now is one path (a string, a file or folder, a location):
+# OSC 633;P;TintaVar=name=value;nonce each, escaped as the line is. Never in the way: '' on any error.
+function global:__TeVars([string]$line) {
+  $out = ''
+  try {
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$null)
+    $names = [System.Collections.Generic.List[string]]::new()
+    foreach ($a in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
+      $left = $a.Left
+      while ($left -is [System.Management.Automation.Language.AttributedExpressionAst]) { $left = $left.Child }
+      if ($left -is [System.Management.Automation.Language.VariableExpressionAst]) { $names.Add($left.VariablePath.UserPath) }
+    }
+    foreach ($c in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+      if (@('Set-Variable', 'sv', 'set', 'New-Variable', 'nv') -notcontains $c.GetCommandName()) { continue }
+      $els = $c.CommandElements
+      if ($els.Count -lt 2) { continue }
+      $first = $els[1]
+      if ($first -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $names.Add($first.Value) }
+      elseif ($first -is [System.Management.Automation.Language.CommandParameterAst] -and $els.Count -gt 2 -and 'name'.StartsWith($first.ParameterName, [StringComparison]::OrdinalIgnoreCase) -and $els[2] -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $names.Add($els[2].Value) }
+    }
+    $seen = @{}
+    foreach ($p in ($names | Select-Object -First 8)) {
+      if ($p -match '^env:([A-Za-z_]\w*)$') { $n = "env:$($Matches[1])"; $v = [Environment]::GetEnvironmentVariable($Matches[1]) }
+      elseif ($p -match '^(?:(?:global|script|local|private|variable):)?([A-Za-z_]\w*)$') { $n = $Matches[1]; $v = Get-Variable -Name $n -Scope Global -ValueOnly -ErrorAction Ignore }
+      else { continue }
+      if ($seen.ContainsKey($n)) { continue }
+      $seen[$n] = $true
+      if ($v -is [System.IO.FileSystemInfo]) { $v = $v.FullName }
+      elseif ($v -is [System.Management.Automation.PathInfo]) { $v = if ($v.Provider.Name -eq 'FileSystem') { $v.ProviderPath } else { $null } }
+      if ($v -isnot [string] -or -not $v -or $v.Length -gt 1024 -or $v -match '[\x00-\x1f]') { continue }
+      if ($v -match '^/') {
+        $d = $v.Substring(0, $v.LastIndexOf('/'))
+        if (-not ((Test-Path -LiteralPath $v) -or ($d -and (Test-Path -LiteralPath $d -PathType Container)))) { continue }
+      } elseif ($v -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]|~(?:$|[\\/]))') { continue }
+      $e = [regex]::Replace($v, '[\\;]', { param($m) '\x{0:x2}' -f [int][char]$m.Value })
+      $out += "$([char]27)]633;P;TintaVar=$n=$e;$($global:__TeNonce)$([char]7)"
+    }
+  } catch {}
+  $out
 }
 $global:__TeNonce = $env:TE_NONCE
 Remove-Item Env:TE_NONCE -ErrorAction SilentlyContinue
@@ -135,6 +265,7 @@ if ($global:__TeNonce -and (Get-Command PSConsoleHostReadLine -CommandType Funct
     $line = & $global:__TeReadLine
     # Saying the line must never get in the way of running it.
     try {
+      $global:__TeLine = [string]$line
       $e = [regex]::Replace([string]$line, '[\x00-\x1f\\;]', { param($m) '\x{0:x2}' -f [int][char]$m.Value })
       [Console]::Write("$([char]27)]633;E;$e;$($global:__TeNonce)$([char]7)$([char]27)]633;C$([char]7)")
     } catch {}

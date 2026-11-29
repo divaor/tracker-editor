@@ -125,3 +125,17 @@ test('what a shell says it runs (OSC 633;E), believed only with its nonce', () =
   assert.equal(commandStarted('C'), true);
   assert.equal(commandStarted('D;0'), false);
 });
+
+test('a tab terminal keeps the path variables its shell said, and comes back knowing them', () => {
+  const vars = { n: { name: 'n', value: 'D:\\work\\reports\\2026-11', at: 5 }, 'env:OUT': { name: 'env:OUT', value: 'D:\\out', at: 6, remembered: true } };
+  const t = tabTerminalOf(live({ shell: 'powershell', vars }));
+  assert.deepEqual(t.vars, [{ name: 'n', value: 'D:\\work\\reports\\2026-11', at: 5 }, { name: 'env:OUT', value: 'D:\\out', at: 6 }]);
+  assert.equal(tabTerminalOf(live({})).vars, undefined, 'none: nothing kept');
+  // Only names and paths: anything else is dropped.
+  assert.deepEqual(cleanTabTerminal({ id: 'ta1', connId: 'local', vars: [{ name: 'tok', value: 'ghp_x' }, { name: 'a b', value: '/x' }, { name: 'ok', value: '/srv' }] }).vars, [{ name: 'ok', value: '/srv', at: 0 }]);
+  const plan = restorePlan({ mode: 'terminals', terminals: [{ ...t, id: 'ta1' }], layout: { order: ['ta1'], active: 'ta1' } });
+  assert.deepEqual(plan.terminals[0].vars, t.vars);
+  // Saved sessions keep them too.
+  const saved = savedSessionOf({ mode: 'terminals', terminals: [t] }, { id: 's1', name: 'Reports', at: 1 });
+  assert.deepEqual(saved.terminals[0].vars, t.vars);
+});

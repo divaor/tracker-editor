@@ -8,6 +8,7 @@ import { endsWithVariable, typedPath } from '../fileRefs.js';
 import { looksLikeQuestion, questionOf } from '../askFind.js';
 import { baseName } from '../folders.js';
 import { KINDS } from '../where.js';
+import { terminalVariables } from '../terminals.js';
 import { projectKey } from '../tracker-model.js';
 import { groupQuick, quickKind, quickMarks, quickPlace, wordRanges } from '../quickRows.js';
 import { Icon } from './icons.js';
@@ -157,6 +158,8 @@ const fullTime = (iso) => {
  * variables and ~ (disk:expand-typed: nothing is allowed by asking), and, when its folder is one
  * Tinta reaches already, that folder's entries starting with its last part (a variable or ~ at
  * its end: what is inside it, `inside`). → { result, entries, inside } for `typed`, or null.
+ * Variables Tinta's terminals said ($n after `$n = 'D:\work'`) come first: `result.terminals` names
+ * the ones used and the terminal each came from.
  */
 function useTypedPath(typed) {
   const [info, setInfo] = useState(null);
@@ -165,7 +168,9 @@ function useTypedPath(typed) {
     let stale = false;
     const timer = setTimeout(async () => {
       const inside = endsWithVariable(typed);
-      const result = await window.desktop.disk.expandTyped(inside ? `${typed}/` : typed).catch((err) => ({ problem: String(err?.message ?? err).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') }));
+      const known = terminalVariables();
+      const result = await window.desktop.disk.expandTyped(inside ? `${typed}/` : typed, { vars: known.vars }).catch((err) => ({ problem: String(err?.message ?? err).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') }));
+      if (result?.used) result.terminals = result.used.map((name) => ({ name, ...known.from[name] }));
       let entries = [];
       if (result?.reachable) {
         const part = (result.part ?? '').toLowerCase();
@@ -287,8 +292,8 @@ export function QuickOpen({ files, docs, actions, onClose, initial = '', symbols
     return html`<button type="button" key=${row.id ?? `${row.line}-${i}`} id=${`qo-row-${i}`} role="option" aria-selected=${i === sel}
       class="quick-row qo-row ${cls} ${i === sel ? 'active' : ''}" title=${title || undefined} onPointerMove=${nav.hover(i)} onClick=${() => choose(row)}>${body}</button>`;
   };
-  const place = (kind, text, ranges = []) =>
-    html`<span class="qo-place">${text && html`<${Icon} name=${KINDS[kind]?.icon ?? 'file'} size=${12} class="qo-kind" /><span class="qo-place-text"><${Marked} text=${text} ranges=${ranges} /></span>`}</span>`;
+  const place = (kind, text, ranges = [], icon = null) =>
+    html`<span class="qo-place">${text && html`<${Icon} name=${icon ?? KINDS[kind]?.icon ?? 'file'} size=${12} class="qo-kind" /><span class="qo-place-text"><${Marked} text=${text} ranges=${ranges} /></span>`}</span>`;
   const fileRow = (f) => {
     if (f.ask)
       return option(
@@ -299,16 +304,20 @@ export function QuickOpen({ files, docs, actions, onClose, initial = '', symbols
         'Find by asking: the model works out what to look for, the editor searches your files, documents, tracker items and folders, and the model picks the best',
       );
     if (f.typed) {
-      // Where it goes once its variables are expanded, or why it cannot (a variable that names no folder).
+      // Where it goes once its variables are expanded, or why it cannot (a variable that names no folder);
+      // a terminal's variable says which terminal: "$n · from the terminal “PowerShell · reports” → D:\…".
       const t = f.target;
       const folder = t?.dir;
+      const fromTerminals = t?.terminals?.length
+        ? `${t.terminals.map((v) => `$${v.name} · from the terminal “${v.label ?? 'Terminal'}”${v.remembered ? ' (remembered)' : ''}`).join(', ')} → ${t.path}`
+        : '';
       return option(
         f,
         `kind-disk qo-typed ${t?.problem ? 'qo-typed-problem' : ''}`,
         html`<span class="qo-icon">${folder ? html`<${Icon} name="folderOpen" size=${16} />` : html`<${FileIcon} name=${f.name} size=${16} plain=${plainIcons} />`}</span>
-          <span class="qo-name">${folder ? 'Show' : 'Open'} ${f.name}</span>${place('disk', t?.problem || t?.path || f.typed)}
+          <span class="qo-name">${folder ? 'Show' : 'Open'} ${f.name}</span>${place('disk', t?.problem || fromTerminals || t?.path || f.typed, [], fromTerminals ? 'terminal' : null)}
           <span class="qo-hint">${t?.problem ? 'Cannot' : folder ? 'Folder' : t && !t.exists ? 'Not found' : 'Path'}</span>`,
-        t?.problem ? `${f.typed}\n${t.problem}` : t?.path && t.path !== f.typed ? `${f.typed}\n→ ${t.path}` : f.typed,
+        t?.problem ? `${f.typed}\n${t.problem}` : fromTerminals ? `${f.typed}\n${fromTerminals}` : t?.path && t.path !== f.typed ? `${f.typed}\n→ ${t.path}` : f.typed,
       );
     }
     if (f.complete)

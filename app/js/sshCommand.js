@@ -253,6 +253,89 @@ export function loginCommand(line, { kind = 'posix' } = {}) {
   return { program, line: text, ...rest, ...(hostName ? { hostName } : {}), login, runsAlone: login && !/[$%`]/.test(text) };
 }
 
+/**
+ * The login a command line runs, also as one command of several: `ssh -t web-1 "…" 2>&1 | Tee-Object
+ * x.txt`, `cd /srv && ssh host` (the first one; its redirections left out). For a terminal's links:
+ * what that command prints comes from the server (terminalPaths.js). null when none of its commands
+ * is a login. `kind` as loginCommand's.
+ */
+export function loginWithin(line, { kind = 'posix' } = {}) {
+  const text = String(line ?? '');
+  if (!text.trim() || text.length > MAX_LINE) return null;
+  const whole = loginCommand(text, { kind });
+  if (whole) return whole;
+  for (const part of commandsOf(text, kind)) {
+    const found = loginCommand(part, { kind });
+    if (found) return found;
+  }
+  return null;
+}
+
+// A line's commands (split at | ; & && || outside quotes), each without its redirections (2>&1,
+// > file, 2>/dev/null, *>&1). PowerShell's & at a command's start calls a program.
+function commandsOf(text, kind) {
+  const posix = kind !== 'powershell' && kind !== 'cmd';
+  const out = [];
+  let cur = '';
+  let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      cur += c;
+      if (c === quote) quote = '';
+      else if (posix && quote === '"' && c === '\\' && i + 1 < text.length) cur += text[++i];
+      continue;
+    }
+    if (c === '"' || (c === "'" && kind !== 'cmd')) {
+      quote = c;
+      cur += c;
+      continue;
+    }
+    if (posix && c === '\\' && i + 1 < text.length) {
+      cur += c + text[++i];
+      continue;
+    }
+    // A redirection: [n|*]>[>][&n | target], <target, &>target.
+    const redirect = /^(?:\d|\*)?(?:>>?|<|&>)(?:&(?:\d|-))?/.exec(text.slice(i));
+    if (redirect && (!cur || /\s$/.test(cur) || /^\d|\*/.test(redirect[0]))) {
+      // The digit belongs to the redirection only right after a space ("2>&1"), not inside a word.
+      if (/^[\d*]/.test(redirect[0]) && cur && !/\s$/.test(cur)) {
+        cur += c;
+        continue;
+      }
+      i += redirect[0].length;
+      if (!/&(?:\d|-)$/.test(redirect[0])) {
+        while (text[i] === ' ' || text[i] === '\t') i++;
+        // The target: a word, quoted or not.
+        let q = '';
+        for (; i < text.length; i++) {
+          const t = text[i];
+          if (q) {
+            if (t === q) q = '';
+          } else if (t === '"' || t === "'") q = t;
+          else if (/[\s|;&<>]/.test(t)) break;
+        }
+      }
+      i -= 1;
+      cur += ' ';
+      continue;
+    }
+    if (c === '&' && kind === 'powershell' && !cur.trim() && /\s/.test(text[i + 1] ?? '')) {
+      cur += c;
+      continue;
+    }
+    if (c === '|' || c === ';' || c === '&') {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      if ((c === '|' || c === '&') && text[i + 1] === c) i++;
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim() && !quote) out.push(cur.trim());
+  return out;
+}
+
 /** "ana@192.0.2.181:2222" — where a login goes, in a line. */
 export function loginLabel(cmd) {
   if (!cmd) return '';

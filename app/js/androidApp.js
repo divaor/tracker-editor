@@ -615,8 +615,8 @@ function install() {
       },
       pathOf: () => '',
       // A path typed or pasted: opened once the person confirms it in a native dialog.
-      openTyped: (path) => nodeInvoke('disk:open-typed', path),
-      expandTyped: (path) => nodeInvoke('disk:expand-typed', path),
+      openTyped: (path, opts) => nodeInvoke('disk:open-typed', path, opts),
+      expandTyped: (path, opts) => nodeInvoke('disk:expand-typed', path, opts),
       onChanged(callback) {
         changeListeners.add(callback);
         const off = nodeOn('disk:changed', callback);
