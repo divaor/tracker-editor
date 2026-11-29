@@ -15,8 +15,11 @@ const { launchedPaths, lineSuffix } = require('../electron/shellIntegration.cjs'
 const { CLI_FLAG, MARK } = cli;
 
 const tmp = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `tinta-cli-${name}-`)));
-const hasSh = spawnSync('sh', ['-c', 'true']).status === 0;
-const canLink = (() => {
+// The sh scripts and the Linux/macOS installs are checked on a POSIX system: on Windows, Git's sh
+// sees /c/… paths and the POSIX path rules meet Windows' own (the release tests on all three).
+const posixHost = process.platform !== 'win32';
+const hasSh = posixHost && spawnSync('sh', ['-c', 'true']).status === 0;
+const canLink = posixHost && (() => {
   const dir = tmp('link');
   try {
     fs.symlinkSync(path.join(dir, 'a'), path.join(dir, 'b'));
