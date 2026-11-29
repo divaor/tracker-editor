@@ -36,7 +36,7 @@ test('not paths: web addresses, numbers, a lone /, words', () => {
 
 test('relative paths that look like files, and names with a known extension', () => {
   assert.deepEqual(paths('modified: src/app.js and ./build.sh, ../docs/x'), [['src/app.js', 'relative'], ['./build.sh', 'relative'], ['../docs/x', 'relative']]);
-  assert.deepEqual(paths('wrote out.txt and 183-out.txt, read README.md'), [['out.txt', 'relative'], ['183-out.txt', 'relative'], ['README.md', 'relative']]);
+  assert.deepEqual(paths('wrote out.txt and run-out.txt, read README.md'), [['out.txt', 'relative'], ['run-out.txt', 'relative'], ['README.md', 'relative']]);
   assert.deepEqual(paths('.\\script.ps1 reports\\2026-11-29'), [['.\\script.ps1', 'relative'], ['reports\\2026-11-29', 'relative']]);
   assert.deepEqual(one('src/x.ts:7'), { from: 0, to: 10, path: 'src/x.ts', form: 'relative', line: 7 });
 });
