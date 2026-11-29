@@ -17129,6 +17129,11 @@ html[data-native='android'] body:has(.edit-bar) .toasts {
   gap: 4px;
 }
 
+/* A terminal kept at the size an old Windows server began with: the note says why, in full. */
+.terminal-size-note .terminal-offer-text {
+  white-space: normal;
+}
+
 .terminal-tab-offer {
   flex: none;
   display: inline-flex;

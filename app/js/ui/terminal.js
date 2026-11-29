@@ -10,7 +10,9 @@ import {
   closeTerminal,
   copyFromTerminal,
   fitSoon,
+  fitTerminalAgain,
   focusTerminal,
+  keepTerminalSize,
   localShells,
   moveTerminal,
   moveTerminalTo,
@@ -148,6 +150,26 @@ function OfferBar({ s, actions }) {
     </span>
   </div>`;
 }
+
+// A terminal kept at the size its server began with (an old Windows server: terminals.js).
+function SizeNote({ s }) {
+  const f = s.fixed;
+  return html`<div class="terminal-offer terminal-size-note" role="status">
+    <${Icon} name="info" size=${14} />
+    <span class="terminal-offer-text">${f.why ? `${f.why} keeps` : 'The server keeps'} the size it began with, so this terminal stays at <strong>${f.cols} × ${f.rows}</strong>${f.login ? ' until you sign out' : ''}. To use the whole width, sign in again with the terminal as wide as you want it.</span>
+    <span class="terminal-offer-actions">
+      <button type="button" class="btn sm ghost" title="Fit the terminal to its place again (the server may not follow)" onClick=${() => (fitTerminalAgain(s), focusTerminal(s))}><${Icon} name="fullscreen" size=${13} />Fit anyway</button>
+    </span>
+  </div>`;
+}
+
+// The size items of a terminal's menus: kept by hand (a server Tinta does not recognize) or fitted again.
+const sizeItems = (s) =>
+  s.fixed
+    ? [{ label: 'Fit the terminal again', icon: 'fullscreen', hint: `Kept at ${s.fixed.cols} × ${s.fixed.rows} for its server`, run: () => fitTerminalAgain(s) }]
+    : s.connId !== 'local' || (s.logins?.at(-1) && !s.logins.at(-1).end)
+      ? [{ label: 'Keep this size (old Windows servers)', icon: 'lock', hint: 'For a server that keeps the size it began with: rows run together after the terminal changes size', run: () => keepTerminalSize(s) }]
+      : [];
 
 /**
  * Terminals with a strip of tabs over their screens, in a host (terminals.js): the panel's, or a
@@ -318,6 +340,7 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
       list.indexOf(s) < list.length - 1 && { label: 'Move right', icon: 'arrowRight', run: () => moveTerminal(s, list.indexOf(s) + 1) },
       // To a Terminals tab (a new one, or one open), or back to the panel: its shell keeps running.
       ...(actions.terminalMoveItems?.(s) ?? []),
+      ...sizeItems(s),
       { separator: true },
       { label: 'Close (ends the shell)', icon: 'x', danger: true, run: () => closeTerminal(s) },
       list.length > 1 && { label: 'Close the others', icon: 'x', run: () => list.filter((x) => x !== s).forEach(closeTerminal) },
@@ -328,6 +351,7 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
     { label: 'Paste (Ctrl+Shift+V)', icon: 'clipboard', run: () => pasteIntoTerminal(s) },
     { label: 'Ask the model about the error', icon: 'sparkle', run: () => (setActiveTerminal(s), actions.explainTerminalError(s)) },
     { label: 'Clear', icon: 'eraser', run: () => clearTerminal(s) },
+    ...sizeItems(s),
     { separator: true },
     { label: 'Rename…', icon: 'edit', run: () => rename(s) },
     split && { label: 'One terminal again (this one)', icon: 'terminal', run: () => unsplitTerminals(s) },
@@ -373,7 +397,8 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
   // The login a side's terminal brought back offers to run again.
   const offerOn = (side) => {
     const s = split ? split[side] : side === 'left' ? current : null;
-    return s?.offer ? html`<${OfferBar} key=${s.key} s=${s} actions=${actions} />` : null;
+    if (!s) return null;
+    return html`${s.fixed && html`<${SizeNote} key=${`size-${s.key}`} s=${s} />`}${s.offer && html`<${OfferBar} key=${s.key} s=${s} actions=${actions} />`}`;
   };
   const startRatio = useRef(ratio);
   const ratioNow = useRef(ratio);

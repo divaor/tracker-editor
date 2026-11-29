@@ -17,7 +17,7 @@ import { isKeyFor } from './keys.js';
 import { outputTail } from './errorHelp.js';
 import { findFileRefs } from './fileRefs.js';
 import { cleanVars, findTerminalPaths, formOf } from './terminalPaths.js';
-import { loginWithin } from './sshCommand.js';
+import { keepsFirstSize, loginWithin } from './sshCommand.js';
 import { getSettings, resolvedTheme } from './settings.js';
 import { addTab, closeTab, commandEnded, commandLine, commandStarted, EMPTY_TABS, endMark, fromWsl, moveTab, oscCwd, shown, splitTab, terminalVariable, unsplit, useTab, withVariable } from './terminalTabs.js';
 
@@ -196,7 +196,10 @@ const THEMES = {
     black: '#1d1c19', red: '#c4231c', green: '#1a7f37', yellow: '#8f6200', blue: '#0b5cbd', magenta: '#9a2b9e', cyan: '#0b7285', white: '#6b6860',
     brightBlack: '#5c5a55', brightRed: '#d1242f', brightGreen: '#1f883d', brightYellow: '#9a6700', brightBlue: '#1f6feb', brightMagenta: '#a23aa6', brightCyan: '#0d7d91', brightWhite: '#8a8780',
   },
-  dark: { background: '#1b1a18', foreground: '#ece9e2', cursor: '#8b85f5', cursorAccent: '#1b1a18', selectionBackground: '#4a4680' },
+  // Dark: ANSI black is the screen's own background (as Windows Terminal's schemes have it), so a
+  // server that paints the console's default background explicitly (Windows before ConPTY: every
+  // row in white on black, 37;40) shows on the terminal's background, not in grey blocks.
+  dark: { background: '#1b1a18', foreground: '#ece9e2', cursor: '#8b85f5', cursorAccent: '#1b1a18', selectionBackground: '#4a4680', black: '#1b1a18' },
 };
 const darkNow = () => resolvedTheme(getSettings().theme) === 'dark';
 const themeNow = () => THEMES[darkNow() ? 'dark' : 'light'];
@@ -252,6 +255,8 @@ export function terminalOutput(s, { lines = 1000, chars = 400_000 } = {}) {
 function ended(s, code) {
   s.exited = true;
   s.code = code;
+  s.sizeCheck = null;
+  if (s.fixed) fitTerminalAgain(s);
   // A run waiting for its command to end: the shell ended first.
   for (const w of s.waiters.splice(0)) w(null);
   // Kept on its server (tmux): only the connection went; what ran there goes on.
@@ -312,6 +317,9 @@ async function start(s) {
     s.prompted = false;
     s.exited = false;
     s.code = null;
+    s.fixed = null;
+    // A server's shell: the size it was given now is the one an old Windows server keeps.
+    s.sizeCheck = s.connId !== 'local' ? { from: markHere(s.term), size: { cols, rows }, until: Date.now() + SIZE_CHECK_MS } : null;
     if (before?.data) s.term.write(before.data);
     if (before?.ended) {
       ended(s, before.code);
@@ -358,6 +366,51 @@ function markHere(term) {
   }
 }
 
+// Windows servers before ConPTY (Server 2016, 2012 R2) keep the size a session began with and lay
+// every row out for it (a window change does nothing), so a terminal that fits its place again
+// runs their rows together, prints a line again at each key and breaks progress bars. A login's
+// (or a server terminal's) first output is looked at for their banner (sshCommand.js
+// keepsFirstSize) for SIZE_CHECK_MS; found, the terminal keeps that size until it ends.
+const SIZE_CHECK_MS = 30000;
+const SIZE_CHECK_ROWS = 60;
+function checkFirstSize(s) {
+  const check = s.sizeCheck;
+  if (!check || s.fixed) return;
+  const buffer = s.term.buffer.normal;
+  const from = check.from && !check.from.isDisposed ? check.from.line : null;
+  const to = buffer.baseY + buffer.cursorY;
+  if (from === null || Date.now() > check.until || to - from > SIZE_CHECK_ROWS) {
+    s.sizeCheck = null;
+    return;
+  }
+  const lines = [];
+  for (let y = from; y <= to; y++) lines.push(buffer.getLine(y)?.translateToString(true) ?? '');
+  const said = keepsFirstSize(lines.join('\n'));
+  if (!said) return;
+  s.sizeCheck = null;
+  keepTerminalSize(s, { ...check.size, why: said.why, login: Boolean(check.login) });
+}
+
+/**
+ * Keeps a terminal at a size (`size`: the one its server began with, else the one it has now): it
+ * stops fitting its place until it ends, its login ends, or fitTerminalAgain.
+ */
+export function keepTerminalSize(s, size = null) {
+  if (!s) return;
+  const at = size ?? { cols: s.term.cols, rows: s.term.rows, why: '', login: Boolean(s.logins.at(-1) && !s.logins.at(-1).end) };
+  s.fixed = { cols: at.cols, rows: at.rows, why: at.why ?? '', login: Boolean(at.login) };
+  if (s.term.cols !== at.cols || s.term.rows !== at.rows) s.term.resize(at.cols, at.rows);
+  changed();
+}
+
+/** A terminal kept at its size fits its place again. */
+export function fitTerminalAgain(s) {
+  if (!s?.fixed) return;
+  s.fixed = null;
+  if (s.el && !s.el.hidden) fitSoon(s);
+  changed();
+}
+
 /** A name for a terminal kept on a server (its tmux session there). */
 export const keptName = () => `te-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 8)}`;
 
@@ -393,6 +446,9 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     key: /^t[a-z0-9]{1,32}$/.test(key) && !byKey(key) ? key : `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     host, id: null, connId, cwd, cwdNow: '', label, name: String(name ?? '').trim().slice(0, 60), title: '', term, fit, serialize, el: null, exited: false, code: null, starting: false, typed: '', runner, task, shellId, integrated: false, waiters: [], keep: kept, tmux: false,
     nonce: '', running: null, offer: offer ?? null, writes: 0,
+    // `fixed`: the size kept for a server that keeps the size it began with ({ cols, rows, why,
+    // login }); `sizeCheck`: the first output of a session or login still being looked at for it.
+    fixed: null, sizeCheck: null,
     // A Terminals tab's terminal brought back knows the variables its shell said before (its new shell does not have them).
     vars: Object.fromEntries(cleanVars(vars).map((v) => [v.name, { ...v, remembered: true }])),
     logins: [],
@@ -429,6 +485,9 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
       // A login's output ends at the prompt after it.
       const open = s.logins.at(-1);
       if (open && !open.end) open.end = markHere(term) ?? { line: term.buffer.normal.baseY + term.buffer.normal.cursorY, isDisposed: false };
+      // The login ended: the terminal fits its place again.
+      s.sizeCheck = null;
+      if (s.fixed?.login) fitTerminalAgain(s);
       if (s.running) (s.running = null), changed();
       for (const w of s.waiters.splice(0)) w(end);
       return true;
@@ -448,6 +507,8 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
         const login = loginWithin(line, { kind: s.shell === 'powershell' || s.shell === 'cmd' ? s.shell : 'posix' });
         const start = login && markHere(term);
         if (start) {
+          // The size the server is told as it connects: an old Windows server keeps it.
+          s.sizeCheck = { from: start, size: { cols: term.cols, rows: term.rows }, until: Date.now() + SIZE_CHECK_MS, login: true };
           s.logins.push({ start, end: null, login });
           for (const old of s.logins.splice(0, Math.max(0, s.logins.length - 20))) (old.start.dispose?.(), old.end?.dispose?.());
         }
@@ -536,7 +597,10 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     return true;
   });
   // Output written: what a Terminals tab keeps is saved again only after some.
-  term.onWriteParsed(() => (s.writes += 1));
+  term.onWriteParsed(() => {
+    s.writes += 1;
+    if (s.sizeCheck) checkFirstSize(s);
+  });
   sessions.push(s);
   setTabs(s.host, addTab(tabsOf(s.host), s.key));
   await start(s);
@@ -576,7 +640,8 @@ export function fitSoon(s) {
   requestAnimationFrame(() => {
     if (!s.el?.isConnected || !s.el.offsetWidth) return;
     try {
-      s.fit.fit();
+      // A server that keeps the size it began with: the terminal stays at it.
+      if (!s.fixed) s.fit.fit();
       // Its rows drawn again: rows drawn while it was being hidden (several terminals coming back
       // at once) measured their letters as nothing and spaced them out.
       s.term.refresh(0, s.term.rows - 1);

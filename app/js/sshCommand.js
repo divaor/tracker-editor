@@ -363,3 +363,21 @@ export function serverDraftOf(cmd) {
     ...(cmd.jump ? { jumpNote: cmd.jump } : {}),
   };
 }
+
+// Windows before ConPTY (Server 2016 and 2012 R2; Windows 10 before 1809, build 17763): its
+// OpenSSH runs the shell through ssh-shellhost, which keeps the size the terminal had when the
+// session began (a window change does nothing) and lays out every row for that width. What its
+// shell says first gives it away: Windows PowerShell 5.1's banner there is "Copyright (C) 2016
+// Microsoft Corporation" (later Windows have no year), cmd's names the version.
+const OLD_POWERSHELL = /Copyright\s*\(C\)\s*2016\s*Microsoft\s*Corporation/i;
+const CMD_VERSION = /Microsoft Windows \[Version (\d+)\.(\d+)\.(\d+)/;
+export const CONPTY_BUILD = 17763;
+
+/** Whether a session's first output says it comes from a Windows server that keeps its first size (null when it does not). */
+export function keepsFirstSize(text) {
+  const s = String(text ?? '');
+  if (OLD_POWERSHELL.test(s)) return { why: 'Windows PowerShell on Windows Server 2016 or older' };
+  const v = CMD_VERSION.exec(s);
+  if (v && (Number(v[1]) < 10 || Number(v[3]) < CONPTY_BUILD)) return { why: `Windows ${v[1]}.${v[2]}.${v[3]}` };
+  return null;
+}

@@ -4,7 +4,7 @@ Tinta was called Tracker Editor until version 0.53, and Rumbo, the app it works 
 
 Tinta is a Notepad++-style editor for the notes, snippets, logs and code you paste somewhere and want to find again. Keep dozens of files open in tabs. Everything is saved the moment you paste or type, on this computer with the tracker, or, once you turn on sync, in the same private GitHub data repo as the tracker, so your files are on your computers and your phone.
 
-Version 0.55.0 · Download: https://github.com/divaor/tracker-editor/releases/latest · Web app: https://divaor.github.io/tracker-editor/
+Version 0.55.1 · Download: https://github.com/divaor/tracker-editor/releases/latest · Web app: https://divaor.github.io/tracker-editor/
 
 ---
 
@@ -1309,6 +1309,7 @@ Settings → **Keys** (also **Help → Keys…** on the desktop, or **Keys** in 
 - **`Ctrl+W` doesn't close the tab**: the terminal has the keys (it's the shell's "delete word"). Click into the editor first.
 - **Typing goes to the other terminal** (two side by side): the keys go to the side in use, the one with its name underlined. Click into the side you want.
 - **`Ctrl+P` says "No folder variable $n" for a variable set in a terminal**: only Tinta's own terminals on this computer say their variables, after the line that sets them runs, and only when the value is one path that is there (or whose folder is). The Command Prompt cannot, nor macOS's own Bash 3.2 (use zsh, its usual shell), nor a shell on a server; in PowerShell the line must come through PSReadLine (it does unless you removed it). A variable set before the terminal was opened is not known: set it again.
+- **A Windows server over SSH runs lines together, prints a line again at each key, or breaks progress bars** (Windows Server 2016, 2012 R2): Windows before ConPTY keeps the size the terminal had when you connected, whatever it becomes after. Tinta recognizes it from what the server says first (Windows PowerShell's "Copyright (C) 2016", or cmd's version) and keeps that terminal at that size until you sign out, with a note saying so; to use the whole width, sign in again with the terminal as wide as you want it. For one it does not recognize (PowerShell 7 as the server's shell), right-click the terminal → **Keep this size (old Windows servers)**; **Fit anyway** or **Fit the terminal again** lets go.
 - **A path in a terminal does not open with a click**: hold `Ctrl` (Mac `Cmd`) as you click; a plain click only puts you in the terminal. `file:line` places open with a plain click, as before.
 - **F5 says "No run command for …"**: add one for that type in **Settings → Editor → Run commands** (`rs: cargo run`). "Run works on files in a folder": open the file from Folders (a synced file has no folder to run in).
 - **`python3` (or `node`…) is not found when running a file**: the terminal uses your usual shell and its PATH; install the program, or put its full path in **Run commands**.

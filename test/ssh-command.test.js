@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loginCommand, loginLabel, programName, serverDraftOf, shellWords } from '../app/js/sshCommand.js';
+import { CONPTY_BUILD, keepsFirstSize, loginCommand, loginLabel, programName, serverDraftOf, shellWords } from '../app/js/sshCommand.js';
 
 test('a command line in words, as each shell splits it; more than one plain command is none', () => {
   assert.deepEqual(shellWords('ssh  ana@192.0.2.181'), ['ssh', 'ana@192.0.2.181']);
@@ -79,4 +79,22 @@ test('what the server dialog starts with; telnet is not SSH', () => {
   assert.equal(serverDraftOf(loginCommand('ssh $HOST')), null, 'a host the shell fills in');
   assert.equal(loginLabel(loginCommand('ssh -p 2222 ana@192.0.2.181')), 'ana@192.0.2.181:2222');
   assert.equal(loginLabel(loginCommand('ssh admin@fe80::1')), 'admin@[fe80::1]');
+});
+
+test('keepsFirstSize: Windows servers before ConPTY say so in their first lines', () => {
+  // Windows PowerShell 5.1 on Server 2016 (and 2012 R2 with WMF 5.1), as the terminal shows it.
+  assert.ok(keepsFirstSize('Windows PowerShell\r\nCopyright (C) 2016 Microsoft Corporation. All rights reserved.\r\n\r\nPS C:\\Users\\ana>'));
+  // Spaces drawn as cursor moves come back as nothing or several.
+  assert.ok(keepsFirstSize('Copyright (C)2016   Microsoft Corporation'));
+  // cmd: Server 2016, 2012 R2, 2008 R2; and not 2019 or later (ConPTY).
+  assert.ok(keepsFirstSize('Microsoft Windows [Version 10.0.14393]\r\n(c) 2016 Microsoft Corporation.'));
+  assert.ok(keepsFirstSize('Microsoft Windows [Version 6.3.9600]'));
+  assert.ok(keepsFirstSize('Microsoft Windows [Version 6.1.7601]'));
+  assert.equal(keepsFirstSize(`Microsoft Windows [Version 10.0.${CONPTY_BUILD}.1]`), null);
+  assert.equal(keepsFirstSize('Microsoft Windows [Version 10.0.20348.2340]\r\n(c) Microsoft Corporation. All rights reserved.'), null);
+  // Later Windows PowerShell banners have no year; PowerShell 7, Linux: nothing.
+  assert.equal(keepsFirstSize('Windows PowerShell\r\nCopyright (C) Microsoft Corporation. All rights reserved.'), null);
+  assert.equal(keepsFirstSize('PowerShell 7.4.6\r\nPS C:\\>'), null);
+  assert.equal(keepsFirstSize('Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-49-generic x86_64)\r\nana@web-1:~$'), null);
+  assert.equal(keepsFirstSize(''), null);
 });
