@@ -1,0 +1,39 @@
+import { html, useEffect, useState } from '../../vendor/preact-htm.js';
+import { Icon } from './icons.js';
+
+const ipcMessage = (err) => String(err?.message ?? err).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+const TONE_ICON = { ok: 'check', warn: 'alert' };
+
+/**
+ * Settings → Desktop: the tinta command (electron/cliCommand.cjs, through window.desktop.cli): what
+ * it does, where it stands (cli:status: { state, tone, text, install, remove }), Install / Remove.
+ */
+export function TintaCommandSection() {
+  const cli = window.desktop?.cli;
+  const [status, setStatus] = useState(null);
+  const [busy, setBusy] = useState('');
+  useEffect(() => {
+    cli?.status().then(setStatus, (err) => setStatus({ state: 'error', tone: 'warn', text: ipcMessage(err) }));
+  }, []);
+  if (!cli) return null;
+  const run = async (what) => {
+    setBusy(what);
+    try {
+      setStatus(await cli[what]());
+    } catch (err) {
+      setStatus((s) => ({ ...s, error: ipcMessage(err) }));
+    } finally {
+      setBusy('');
+    }
+  };
+  return html`<h3 class="settings-sub" id="tinta-command">The tinta command</h3>
+    <p class="muted small">In any terminal, <code>tinta notes.txt</code> opens the file here with its folder in Folders, <code>tinta .</code> shows the folder you are in, <code>tinta notes.txt:12</code> opens it at line 12, and a name that is not there yet opens as a new file. <code>tinta</code> alone brings Tinta to the front.</p>
+    ${status?.text &&
+    html`<p class="notice small ${status.tone ?? ''}" role="status"><${Icon} name=${TONE_ICON[status.tone] ?? 'terminal'} size=${15} /><span>${status.text}</span></p>`}
+    ${status?.error && html`<p class="notice small error" role="alert"><${Icon} name="alert" size=${15} /><span>${status.error}</span></p>`}
+    ${(status?.install || status?.remove) &&
+    html`<div class="card-actions">
+      ${status.install && html`<button type="button" class="btn sm" disabled=${Boolean(busy)} onClick=${() => run('install')}><${Icon} name="terminal" size=${15} />${busy === 'install' ? 'Installing…' : status.install}</button>`}
+      ${status.remove && html`<button type="button" class="btn sm" disabled=${Boolean(busy)} onClick=${() => run('remove')}>${busy === 'remove' ? 'Removing…' : 'Remove'}</button>`}
+    </div>`}`;
+}

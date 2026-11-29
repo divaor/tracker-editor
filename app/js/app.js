@@ -1189,6 +1189,31 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
         revealInFolders(path);
       },
       /**
+       * `tinta …` typed in a terminal (electron/cliCommand.cjs): a folder shows in Folders as
+       * Folders' list places one; a file opens (at `line`:`column`) and its folder shows with the
+       * file picked: in the folder shown that holds it (a project open already stays as it is),
+       * else placed like a folder (beside for another drive, else in place). A name not there yet
+       * (`create`) opens as an empty tab that saving makes; `missing`: nor its folder.
+       */
+      async openFromCommand({ path, dir, folder, line, column, create, missing }) {
+        if (missing) return toast(`Not found: ${path}`, { kind: 'error', timeout: 8000 });
+        if (dir) return actions.showFolderPlaced(path);
+        if (create) {
+          const name = baseName(path);
+          if (isLockedName(name)) return toast(`${name} is not there. A file locked with a password is made with File → New Locked File…`, { timeout: 8000 });
+          if (!store.diskTab(path)) {
+            store.openDiskFile({ path, name, text: '', breaks: 0, bom: false, encoding: 'utf-8', mtimeMs: 0, size: 0, truncated: false });
+            store.diskPatch(path, { missing: true, fresh: true });
+            window.desktop.disk.watch(path).catch(() => {});
+          } else store.open(diskKey(path));
+          setView('editor');
+        } else if (await actions.openDiskPath(path, { line, column })) return;
+        const s = getSettings();
+        const holder = withCurrent(s.folderSections, s.folder).filter((p) => isWithin(path, p)).sort((a, b) => b.length - a.length)[0];
+        actions.showFolderPlaced(holder ?? folder);
+        if (!create) revealInFolders(path);
+      },
+      /**
        * Up from a folder shown (Folders, a comparison's side, a pane), past the folder picked, to its
        * drive's top (0.54): the folder above `dir` (or `to`, a crumb further up), or null. On this
        * computer the main process asks first when it was not picked (a native dialog: Go up, Allow
@@ -5733,8 +5758,10 @@ export function App() {
     // the command line): files as tabs on disk, folders in the folders view.
     const takeLaunched = async () => {
       for (const item of (await window.desktop?.disk?.takeLaunched?.().catch(() => [])) ?? []) {
+        // `tinta …` in a terminal: files with their folder in Folders, at a line, or new.
+        if (item.cli) await actions.openFromCommand(item);
         // A folder from another drive opens beside the folders shown, one on the same drive in place (openPlacement).
-        if (item.dir) actions.showFolderPlaced(item.path);
+        else if (item.dir) actions.showFolderPlaced(item.path);
         else await actions.openDiskPath(item.path);
       }
     };
@@ -6062,6 +6089,10 @@ export function App() {
       'keys-settings': () => {
         setView('settings');
         setTimeout(() => document.getElementById('keys')?.scrollIntoView({ block: 'start' }), 60);
+      },
+      'tinta-command': () => {
+        setView('settings');
+        setTimeout(() => document.getElementById('tinta-command')?.scrollIntoView({ block: 'start' }), 60);
       },
       'toggle-sidebar': () => setSidebar((s) => !s),
       'toggle-wrap': () => actions.toggleWrap(),

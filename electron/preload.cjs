@@ -454,6 +454,12 @@ contextBridge.exposeInMainWorld('desktop', {
     get: () => ipcRenderer.invoke('prefs:get'),
     set: (patch) => ipcRenderer.invoke('prefs:set', patch),
   },
+  // The tinta command for terminals (electron/cliCommand.cjs): its state, and putting it in or taking it out.
+  cli: {
+    status: () => ipcRenderer.invoke('cli:status'),
+    install: () => ipcRenderer.invoke('cli:install'),
+    remove: () => ipcRenderer.invoke('cli:remove'),
+  },
   capture: {
     open: () => ipcRenderer.invoke('capture:open'),
     take: () => ipcRenderer.invoke('capture:take'),

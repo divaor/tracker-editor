@@ -206,6 +206,7 @@ const ASSETS = [
   'js/ui/preview.js',
   'js/ui/readAloud.js',
   'js/ui/settingsView.js',
+  'js/ui/tintaCommand.js',
   'js/ui/savedCompares.js',
   'js/ui/share.js',
   'js/ui/snippets.js',
