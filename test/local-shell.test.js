@@ -10,7 +10,7 @@ import os from 'node:os';
 const require = createRequire(import.meta.url);
 const { defaultShell, listShells, listWslDistros, openLocalShell, shellEnv, startDir } = require('../electron/localShell.cjs');
 const { integrate, POWERSHELL, cmdPrompt } = require('../electron/shellHooks.cjs');
-const { commandLine } = await import('../app/js/terminalTabs.js');
+const { commandLine, terminalVariable } = await import('../app/js/terminalTabs.js');
 
 test('the default shell', () => {
   const has = (...files) => (p) => files.includes(p);
@@ -105,7 +105,7 @@ test('each shell is started so it says its folder, its own startup files still r
 
 // A real shell with its integration: after a cd it says the new folder (OSC 7), and the
 // person's own startup file ran first.
-async function saysFolder(shell, home, extraEnv = {}, { saysLines = true } = {}) {
+async function saysFolder(shell, home, extraEnv = {}, { saysLines = true, assign = (name, value) => `${name}='${value}'` } = {}) {
   const hooks = mkdtempSync(path.join(os.tmpdir(), 'hooks-'));
   const target = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'a dir ')));
   const s = openLocalShell({ shell, hooksDir: hooks, cwd: home, cols: 120, rows: 30, env: { PATH: process.env.PATH, HOME: home, SHELL: `/usr/bin/${shell}`, TERM: 'xterm', ...extraEnv } });
@@ -120,7 +120,7 @@ async function saysFolder(shell, home, extraEnv = {}, { saysLines = true } = {})
   s.write('echo "own=$OWN_RC"\r');
   // A command that fails: the prompt after it says it ended, with its code.
   s.write('false\r');
-  const said = await until(() => out.includes(`\u001b]7;file://`) && out.includes(target.split(' ')[0].split('/').pop()) && /\u001b\]7;file:\/\/[^\u0007]*a%20dir/.test(out));
+  const saidCwd = await until(() => out.includes(`\u001b]7;file://`) && out.includes(target.split(' ')[0].split('/').pop()) && /\u001b\]7;file:\/\/[^\u0007]*a%20dir/.test(out));
   const own = await until(() => out.includes('own=yes'));
   const ended = await until(() => out.includes('\u001b]633;D;1\u0007') && out.includes('\u001b]633;D;0\u0007'));
   // Each line it runs, as typed, before it runs (OSC 633;E with the nonce, then C); a line with a
@@ -129,14 +129,28 @@ async function saysFolder(shell, home, extraEnv = {}, { saysLines = true } = {})
   s.write('echo "nonce=[$TE_NONCE]"\r');
   const lines = () => [...out.matchAll(/\u001b\]633;([^\u0007]*)\u0007/g)].map((m) => commandLine(m[1], s.nonce)).filter((l) => l !== null);
   const runs = await until(() => (!saysLines || (lines().includes(`echo "semi;colon" back\\\\slash`) && lines().includes('false') && lines().includes(`cd '${target}'`))) && out.includes('nonce=['));
+  // The variables a line set that hold a path, said at the next prompt (OSC 633;P;TintaVar, with
+  // the nonce), as they are then; a value that is not a path (a token that starts with "/", a word)
+  // never is. A file not there yet counts when its folder is.
+  const semi = path.join(target, 'semi;colon');
+  mkdirSync(semi);
+  for (const [name, value] of [['reports', target], ['semidir', semi], ['outfile', path.join(target, 'out.txt')], ['tok', '/AbCdEf0123+xyz='], ['word', 'hello']]) s.write(`${assign(name, value)}\r`);
+  s.write("printf 'vars-%s\\n' done\r");
+  const vars = () => Object.fromEntries([...out.matchAll(/\u001b\]633;([^\u0007]*)\u0007/g)].map((m) => terminalVariable(m[1], s.nonce)).filter(Boolean).map((v) => [v.name, v.value]));
+  await until(() => out.includes('vars-done') && (!saysLines || vars().outfile));
+  await new Promise((r) => setTimeout(r, 300));
   s.close();
+  const said = vars();
+  if (saysLines) assert.deepEqual(said, { reports: target, semidir: semi, outfile: path.join(target, 'out.txt') }, `the variables said:\n${out}`);
+  else assert.deepEqual(said, {}, 'a shell that cannot say its lines says no variables');
+  assert.equal(terminalVariable(`P;TintaVar=reports=${target};0000000000000000`, s.nonce), null, 'not without its nonce');
   assert.equal(s.integrated, true, 'it says when commands end');
   assert.match(s.nonce, /^[0-9a-f]{16}$/);
   assert.ok(runs, `no lines (OSC 633;E) as they ran: ${JSON.stringify(lines())}\n${out}`);
   if (saysLines) assert.ok(out.includes('\u001b]633;C\u0007'), 'it says a command starts');
   else assert.deepEqual(lines(), [], 'a shell that cannot say its lines says none');
   assert.ok(out.includes('nonce=[]'), 'the nonce is not in the environment the commands see');
-  return { said, own, ended, out };
+  return { said: saidCwd, own, ended, out };
 }
 
 test('bash says its folder after a cd, and runs ~/.bashrc (macOS: a login shell, ~/.bash_profile)', { skip: !existsSync('/usr/bin/bash') && !existsSync('/bin/bash') }, async () => {
@@ -163,7 +177,7 @@ test('fish says its folder after a cd', { skip: !existsSync('/usr/bin/fish') }, 
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'home-')));
   mkdirSync(path.join(home, '.config', 'fish'), { recursive: true });
   writeFileSync(path.join(home, '.config', 'fish', 'config.fish'), 'set -gx OWN_RC yes\n');
-  const r = await saysFolder('fish', home, { XDG_CONFIG_HOME: path.join(home, '.config') });
+  const r = await saysFolder('fish', home, { XDG_CONFIG_HOME: path.join(home, '.config') }, { assign: (name, value) => `set ${name} '${value}'` });
   assert.ok(r.said, `no OSC 7 after the cd:\n${r.out}`);
   assert.ok(r.own, `own startup file not run:\n${r.out}`);
   assert.ok(r.ended, `no end of command (OSC 633;D) with its code:\n${r.out}`);
@@ -190,6 +204,32 @@ test('PowerShell’s prompt says the folder and how the last command ended', { s
   // A program's own exit code.
   const code = run(process.platform === 'win32' ? 'cmd /c exit 3' : "sh -c 'exit 3'");
   assert.match(code, /\u001b\]633;D;3\u0007/, JSON.stringify(code));
+});
+
+// The variables a line set, as PowerShell's own parser reads the line, said when they hold a path
+// (a string, a folder, a computed one, an environment variable); a token or a word never.
+test('PowerShell says the variables a line set that hold a path, and only those', { skip: !pwshOnPath }, () => {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'ps vars ')));
+  const nonce = 'abcdef0123456789';
+  const setUp = [
+    `$reports = '${dir.replace(/'/g, "''")}'`,
+    '$b = [Convert]::ToBase64String([byte[]](255, 239, 1, 2))',
+    "$outfile = Join-Path $reports 'out.txt'",
+    '$here = Get-Item -LiteralPath $reports',
+    '$env:TINTA_REPORTS = $reports',
+    "$other = Join-Path $reports 'sub'",
+    "$word = 'hello'",
+  ].join('\n');
+  // The line as typed (what PSConsoleHostReadLine gave): only the names it assigns count.
+  const line = "$reports = 1; $b = 2; [string]$outfile = 3; $global:here = 4; $env:TINTA_REPORTS = 5; Set-Variable -Name other -Value 6; $word = 7; $notSet = 8";
+  const said = execFileSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${POWERSHELL}\n${setUp}\n__TeVars $env:TE_LINE`], { encoding: 'utf8', cwd: os.tmpdir(), env: { ...process.env, TE_NONCE: nonce, TE_LINE: line } });
+  const vars = Object.fromEntries([...said.matchAll(/\u001b\]633;([^\u0007]*)\u0007/g)].map((m) => terminalVariable(m[1], nonce)).filter(Boolean).map((v) => [v.name, v.value]));
+  assert.equal(vars.reports, dir, JSON.stringify(said));
+  assert.equal(vars.outfile, path.join(dir, 'out.txt'));
+  assert.equal(vars['env:TINTA_REPORTS'], dir);
+  assert.equal(vars.other, path.join(dir, 'sub'), 'Set-Variable -Name');
+  assert.ok(vars.here?.endsWith(path.basename(dir)), `a folder (Get-Item): ${JSON.stringify(vars)}`);
+  assert.deepEqual(Object.keys(vars).sort(), ['env:TINTA_REPORTS', 'here', 'other', 'outfile', 'reports'], 'not the token, the word or what is not set');
 });
 
 // PowerShell as you use it (pwsh in a pseudo-terminal, with PSReadLine reading the keys): each line
@@ -228,6 +268,18 @@ test('PowerShell says each line it reads, with the nonce, and keeps reading', { 
     assert.ok(await until(() => lines().includes("Write-Output 'ssh -p 2222 me@host.example'")), JSON.stringify(lines()));
     assert.ok(out.includes('\u001b]633;C\u0007'), 'it says a command starts');
     assert.ok(/\u001b\]633;D;0\u0007/.test(out), 'and how the one before ended');
+    // The variables a line set that hold a path, said at the next prompt (OSC 633;P;TintaVar) as
+    // they are then (a computed one too); one holding anything else, never.
+    const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'ps vars ')));
+    const vars = () => Object.fromEntries([...out.matchAll(/\u001b\]633;([^\u0007]*)\u0007/g)].map((m) => terminalVariable(m[1], nonce)).filter(Boolean).map((v) => [v.name, v.value]));
+    p.write(`$reports = '${dir}'\r`);
+    assert.ok(await until(() => vars().reports), `no variable said (OSC 633;P;TintaVar):\n${out}`);
+    p.write('$b = [Convert]::ToBase64String([byte[]](255, 239, 1, 2))\r');
+    p.write("$outfile = Join-Path $reports 'out.txt'\r");
+    assert.ok(await until(() => vars().outfile), `a computed path not said:\n${out}`);
+    p.write('$env:TINTA_REPORTS = $reports\r');
+    assert.ok(await until(() => vars()['env:TINTA_REPORTS']), `an environment variable not said:\n${out}`);
+    assert.deepEqual(vars(), { reports: dir, outfile: path.join(dir, 'out.txt'), 'env:TINTA_REPORTS': dir }, 'only the paths');
     // A line said without the nonce (a program printing it) is not taken.
     assert.equal(commandLine('E;ssh evil;0000000000000000', nonce), null);
   } finally {

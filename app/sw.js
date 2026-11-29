@@ -222,6 +222,8 @@ const ASSETS = [
   'vendor/purify.js',
   'js/terminalTabs.js',
   'js/terminalSessions.js',
+  'js/terminalPaths.js',
+  'js/terminalLinks.js',
   'js/sshCommand.js',
   'js/testGutter.js',
   'js/dap.js',

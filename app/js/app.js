@@ -26,7 +26,7 @@ import { withEols } from './textBytes.js';
 import { connIcon, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
 import { onServers, placeKinds, refreshPlaceKinds, refreshServers, server, servers, watchServers } from './servers.js';
 import { HostKeyDialog, PromptDialog, ServerDialog, SshImportDialog } from './ui/servers.js';
-import { activeTerminal, allTerminals, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, unsplitTerminals } from './terminals.js';
+import { activeTerminal, allTerminals, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, unsplitTerminals } from './terminals.js';
 import { parseRunCommands, quoteFor, runCommandFor, runLine, wslPath } from './runFile.js';
 import { detectFramework, firstMessageLine, FRAMEWORKS, looksLikeTestFile, parseOutput, parseReport, placeFailures, reportExt, summaryText, testAt, testCommand, testLanguage, testsInFile, testStates } from './testRun.js';
 import { TestsPanel } from './ui/tests.js';
@@ -69,6 +69,7 @@ import { PropertiesDialog } from './ui/properties.js';
 import { lastSyncText, mirror as mirrorById, onMirrors, watchMirrors as watchMirrorStatus } from './mirrors.js';
 import { MirrorDeletesDialog, MirrorDialog, MirrorHistoryDialog, MirrorsDialog, TransferDialog } from './ui/mirrors.js';
 import { createMirrorActions } from './mirrorFlow.js';
+import { createTerminalLinkActions } from './terminalLinks.js';
 import { onTransfers, watchTransfers } from './transfers.js';
 import { TransfersCard } from './ui/transfers.js';
 import { baseName, besideSettings, claudeText, folderLabel, inPlaceSettings, isImageName, isWithin, openPlacement, opensHere, pushRecent, remapPath, samePath, upOf, withCurrent } from './folders.js';
@@ -1028,7 +1029,8 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
       /** A path pasted or typed: the file as a tab, a folder in the folders view (asked first when new here). */
       async openTypedPath(path) {
         try {
-          const result = await window.desktop.disk.openTyped(path);
+          // $n: a variable Tinta's terminals said ($n = 'D:\work'), before the environment's.
+          const result = await window.desktop.disk.openTyped(path, { vars: terminalVariables().vars });
           if (result?.missing) toast(`Not found: ${path}`, { kind: 'error' });
         } catch (err) {
           toast(ipcMessage(err), { kind: 'error' });
@@ -4205,6 +4207,8 @@ export function App() {
   Object.assign(actions, createConflictActions({ host: () => hostRef.current, actions, toast, setCompare, setView, gitWorksAt, askReady, getSettings, llmClient, encryptedNotSent: ENCRYPTED_NOT_SENT }));
   // ---- Mirrors by hand (0.54; mirrorFlow.js): Upload, Download, Compare, Sync…, History, Undo ----
   Object.assign(actions, createMirrorActions({ actions, setDialog, flush: () => hostRef.current?.flushAll(), runInFolders }));
+  // A path clicked in a terminal: opened where it is, its folder in Folders (terminalLinks.js).
+  Object.assign(actions, createTerminalLinkActions({ actions }));
   // A tab with conflict blocks shows: its bars learn what Git is doing; the last block gone offers Mark resolved.
   useEffect(() => {
     if (cursor?.key && cursor.conflicts > 0) actions.lookUpConflicts(cursor.key);
@@ -4647,12 +4651,13 @@ export function App() {
    * of ~/.ssh/config is set up from there (its keys and jump host too), else the server dialog
    * starts with what the line says. Once saved, its terminal can open in the same tab (kept in tmux there).
    */
-  actions.saveLoginAsServer = async (s, offer) => {
+  actions.saveLoginAsServer = async (s, offer, { then = null } = {}) => {
     const draft = serverDraftOf(offer);
     if (!draft) return toast('That line does not say a server to connect to.');
     const host = s?.host ?? PANEL;
+    // `then`: what waited for it (a path clicked in that login's output opens there).
     const opened = (conn) =>
-      toast(`${conn.name} is one of your servers now: its files in Folders, its terminals kept on it (tmux).`, {
+      then ? then(conn) : toast(`${conn.name} is one of your servers now: its files in Folders, its terminals kept on it (tmux).`, {
         timeout: 12000,
         action: { label: 'Open its terminal here', run: () => actions.openTerminal(conn.id, '', { host }) },
       });
@@ -4757,6 +4762,8 @@ export function App() {
     setToggleHandler(() => actions.toggleTerminal());
     // From the folder the shell says it is in now (after a cd), else the one it opened in.
     setRefHandler((ref, s) => actions.openRef(ref, s.connId === 'local' ? terminalFolder(s) : toRemoteUri(s.connId, terminalFolder(s) || '/')));
+    // Paths (and "file:line") clicked: where they are, on a server or here, their folder in Folders.
+    setPathHandler((found, s, ctx) => actions.openTerminalPath(found, s, ctx));
   }, []);
 
   /**

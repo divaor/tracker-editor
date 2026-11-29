@@ -274,6 +274,8 @@ function EditorCard({ settings, actions }) {
         onChange=${(v) => saveSettings({ terminalTmux: v })} />`}
       ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalKeepOutput !== false} label="Keep what Terminals tabs show (on this device)" hint="A Terminals tab comes back with each terminal's last 1,000 lines, colors too, above its new shell. Kept here only, never synced. Off: nothing is kept, and what was kept goes."
         onChange=${(v) => (saveSettings({ terminalKeepOutput: v }), v || actions.dropTerminalOutputs())} />`}
+      ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalLinkFolders !== false} label="A path clicked in a terminal shows its folder in Folders" hint="The file opens in a tab and its folder shows beside the folders in Folders, the file picked (a folder shown already is only revealed). On a server, or on the server an ssh login in the terminal reaches. Off: only the file opens."
+        onChange=${(v) => saveSettings({ terminalLinkFolders: v })} />`}
       ${isDesktopApp() &&
       html`<${Field} label="Run commands (F5)" wide hint=${`One "type: command" per line, to change or add to the built-in ones (${Object.keys(RUN_COMMANDS).filter((e) => RUN_COMMANDS[e]).slice(0, 8).join(', ')}…). {file} is the file, {dir} its folder, {name} its name; an empty command turns a type off.`}>
         <textarea class="run-commands" rows="3" spellcheck=${false} value=${settings.runCommands ?? ''} placeholder=${'py: uv run {file}\nts: bun {file}'} onInput=${(e) => saveSettings({ runCommands: e.currentTarget.value })} />

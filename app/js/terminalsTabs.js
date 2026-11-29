@@ -75,7 +75,7 @@ export function startTerminalsTab(id, { open, hasPlace = () => true, note = () =
     const plan = restorePlan(store.compare(id) ?? {}, { hasPlace, outputs, keepOutput, openKeeps });
     const opened = await Promise.all(
       plan.terminals.map(async (t) => {
-        const s = await open(t.connId, t.cwd, { host: id, key: t.id, name: t.name, ...(t.shell ? { shell: t.shell } : {}), keep: t.keep, restore: t.output ? { ...t.output, note: note(t.output) } : null, offer: t.offer });
+        const s = await open(t.connId, t.cwd, { host: id, key: t.id, name: t.name, ...(t.shell ? { shell: t.shell } : {}), keep: t.keep, restore: t.output ? { ...t.output, note: note(t.output) } : null, offer: t.offer, vars: t.vars ?? null });
         if (s && t.output) entry.outputs[s.key] = t.output;
         return s && [t, s];
       }),

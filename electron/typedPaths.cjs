@@ -5,6 +5,9 @@
 // here. Any other value never reaches the page (a variable can hold a secret); a variable that is
 // not set, or holds something else, gives a message naming it (and the nearest folder variable).
 // Pure but for `exists`, so the tests give it the environment and the file system it sees.
+// Variables of Tinta's own terminals (`vars`, the page's: a shell says the ones a command line set
+// that hold a path, shellHooks.cjs) come before the environment for $name, ${name} and $env:name:
+// "$n\out.txt" after `$n = 'D:\work\reports'` in PowerShell (cleanVars checks what the page gives).
 
 const path = require('node:path');
 
@@ -20,6 +23,27 @@ function isPathValue(value, platform) {
   if (typeof value !== 'string' || !value || value.length > 1024 || /[\u0000-\u001f]/.test(value)) return false;
   if (platform === 'win32') return !value.includes(';') && (/^[A-Za-z]:$/.test(value) || path.win32.isAbsolute(value));
   return value.startsWith('/') && !value.includes(':');
+}
+
+/** A terminal variable's value as the page may give it: one absolute path of any platform (or ~/…). */
+function isTerminalValue(value) {
+  if (typeof value !== 'string' || !value || value.length > 1024 || /[\u0000-\u001f]/.test(value)) return false;
+  return /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/]|\/|~(?:$|[\\/]))/.test(value);
+}
+
+/**
+ * The terminal variables the page gives ({ name: value }: "n", "env:NAME"), as used here: names a
+ * shell writes (letters, digits, "_", PowerShell's "env:"), values one absolute path, 200 at most.
+ */
+function cleanVars(vars) {
+  const out = {};
+  if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return out;
+  for (const [name, value] of Object.entries(vars)) {
+    if (Object.keys(out).length >= 200) break;
+    if (!/^(?:env:)?[A-Za-z_]\w{0,79}$/.test(name) || !isTerminalValue(value)) continue;
+    out[name] = value;
+  }
+  return out;
 }
 
 /**
@@ -57,6 +81,12 @@ function distance(a, b) {
   return d[a.length][b.length];
 }
 
+// A terminal's variable by its name: as written, then without case (PowerShell's are without case).
+const terminalVariable = (name, vars) => {
+  const names = Object.keys(vars);
+  return names.find((n) => n === name) ?? names.find((n) => n.toLowerCase() === name.toLowerCase()) ?? null;
+};
+
 /** The folder variable nearest to `name` (a typo or two away), or null. */
 function nearest(name, vars) {
   const want = loose(name);
@@ -73,18 +103,24 @@ const written = (m) => (m[1] ? `%${m[1]}%` : m[2] ? `\${env:${m[2]}}` : m[3] ? `
 const sameForm = (m, name) => (m[1] ? `%${name}%` : m[2] || m[3] ? `$env:${name}` : `$${name}`);
 
 /**
- * A typed path with its variables and a leading ~ expanded: { path, expanded } (`expanded`: it
- * had any), or { problem } (a message naming the variable). Expanded once (a value holding
+ * A typed path with its variables and a leading ~ expanded: { path, expanded, used? } (`expanded`:
+ * it had any; `used`: the terminal variables it took, from `vars`), or { problem } (a message
+ * naming the variable; "did you mean" names terminal variables too). Expanded once (a value holding
  * "%X%" stays as it is); the separators made the platform's when something was expanded. A
  * bare $NAME that is not set is left as written, except at the start ("C:\$Recycle.Bin",
  * "\\server\c$"); %NAME%, ${NAME} and $env:NAME are always variables.
  */
-function expandTyped(typed, { env = {}, platform = process.platform, home = '', exists = () => false } = {}) {
+function expandTyped(typed, { env = {}, platform = process.platform, home = '', exists = () => false, vars = {} } = {}) {
   if (typeof typed !== 'string') return { problem: 'That is not a path.' };
   let text = typed.trim();
   if (/^(["']).*\1$/.test(text)) text = text.slice(1, -1).trim();
   if (!text || text.length > 1024 || /[\r\n]/.test(text)) return { problem: 'That is not a path.' };
-  const vars = folderVariables(env, { platform, home, exists });
+  const folderVars = folderVariables(env, { platform, home, exists });
+  const termVars = cleanVars(vars);
+  // Terminal variables by the form they are written in: $env:NAME's are the "env:" ones.
+  const plainTerm = Object.fromEntries(Object.entries(termVars).filter(([n]) => !n.startsWith('env:')));
+  const envTerm = Object.fromEntries(Object.entries(termVars).filter(([n]) => n.startsWith('env:')).map(([n, v]) => [n.slice(4), v]));
+  const used = [];
   let expanded = false;
   let problem = null;
   let out = '';
@@ -100,28 +136,45 @@ function expandTyped(typed, { env = {}, platform = process.platform, home = '', 
     const name = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
     // A bare $name inside the path is one only by its own name ("/tmp/a$b" keeps its $b otherwise).
     const inside = Boolean(m[5]) && m.index > 0;
-    const found = inside ? (Object.hasOwn(vars, name) ? name : null) : findVariable(name, vars);
+    // A terminal's variable first ($name, ${name}; $env:name, ${env:name}), then the environment's.
+    const term = m[1] ? {} : m[2] || m[3] ? envTerm : plainTerm;
+    const fromTerm = inside ? (Object.hasOwn(term, name) ? name : null) : terminalVariable(name, term);
+    if (fromTerm) {
+      let value = term[fromTerm];
+      // A PowerShell value of "~\x": this computer's home.
+      if (/^~(?=$|[\\/])/.test(value)) {
+        if (!home) return { problem: 'The home folder is not known here.' };
+        value = home + value.slice(1);
+      }
+      out += text.slice(at, m.index) + value;
+      at = m.index + m[0].length;
+      expanded = true;
+      used.push(m[2] || m[3] ? `env:${fromTerm}` : fromTerm);
+      continue;
+    }
+    const found = inside ? (Object.hasOwn(folderVars, name) ? name : null) : findVariable(name, folderVars);
     if (!found) {
       // A $ inside a name that is not a variable stays as it is.
       if (m[5] && m.index > 0) continue;
       if (!problem) {
-        const near = nearest(name, vars);
+        const near = nearest(name, { ...folderVars, ...term });
         problem = `No folder variable ${written(m)}${near ? `; did you mean ${sameForm(m, near)}?` : '.'}`;
       }
       continue;
     }
-    out += text.slice(at, m.index) + vars[found];
+    out += text.slice(at, m.index) + folderVars[found];
     at = m.index + m[0].length;
     expanded = true;
   }
   if (problem) return { problem };
   out += text.slice(at);
   if (!expanded) return { path: out, expanded: false };
+  const from = used.length ? { used: [...new Set(used)] } : {};
   const sep = platform === 'win32' ? '\\' : '/';
   // "a" + "/" + "b": no doubled separators where a value ended with one, the platform's everywhere.
   let joined = out.replace(/[\\/]+/g, sep);
   if (platform === 'win32' && /^[\\/]{2}/.test(out)) joined = `\\${joined}`;
-  return { path: joined, expanded: true };
+  return { path: joined, expanded: true, ...from };
 }
 
 /**
@@ -137,4 +190,4 @@ function expandOnServer(typed, home) {
   return `${base}${text.slice(m[0].length)}` || '/';
 }
 
-module.exports = { expandTyped, expandOnServer, folderVariables, findVariable, isPathValue, FOLDER_NAMES };
+module.exports = { expandTyped, expandOnServer, folderVariables, findVariable, isPathValue, cleanVars, isTerminalValue, FOLDER_NAMES };

@@ -70,9 +70,10 @@ contextBridge.exposeInMainWorld('desktop', {
           .filter(Boolean),
       ),
     // A path pasted as text: opened after the person confirms it in a native dialog (unless reachable already).
-    openTyped: (path) => ipcRenderer.invoke('disk:open-typed', path),
+    // `opts`: { vars } (its terminals' variables), { link } (a path clicked in a terminal: its folder asked about too).
+    openTyped: (path, opts) => ipcRenderer.invoke('disk:open-typed', path, opts),
     // Where a typed path goes (its variables and ~ expanded), for quick open's row: nothing is allowed by it.
-    expandTyped: (path) => ipcRenderer.invoke('disk:expand-typed', path),
+    expandTyped: (path, opts) => ipcRenderer.invoke('disk:expand-typed', path, opts),
     onChanged(callback) {
       const listener = (_event, change) => callback(change);
       ipcRenderer.on('disk:changed', listener);

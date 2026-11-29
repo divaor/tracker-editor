@@ -90,6 +90,8 @@ export const DEFAULT_SETTINGS = {
   // Terminals tabs (terminalsTabs.js): their output kept on this device (kv, never synced) to show
   // above the new shell when they come back; false keeps none.
   terminalKeepOutput: true,
+  // A path clicked in a terminal (terminalLinks.js): its folder shown in Folders too (false: only the file opens).
+  terminalLinkFolders: true,
   // Terminal sessions saved by name (terminalSessions.js: { id, name, terminals, layout, runAgain, savedAt }; kept on this device).
   terminalSessions: [],
   indentGuides: true,
