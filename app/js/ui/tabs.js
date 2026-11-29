@@ -605,7 +605,9 @@ function DiskBar({ disk, buttons, moreItems, locked = false, actions }) {
     </div>`}
     ${!locked && !disk.doc && html`<${MirrorNote} path=${path} actions=${actions} />`}
     ${missing &&
-    html`<div class="filebar-notice warn" role="status"><${Icon} name="alert" size=${15} /><span>The file is not ${elsewhere} any more (moved, renamed or deleted). Save puts it back.</span></div>`}
+    (disk.fresh && !disk.mtimeMs
+      ? html`<div class="filebar-notice" role="status"><${Icon} name="disk" size=${15} /><span>A new file (from the tinta command): Save makes it there.</span></div>`
+      : html`<div class="filebar-notice warn" role="status"><${Icon} name="alert" size=${15} /><span>The file is not ${elsewhere} any more (moved, renamed or deleted). Save puts it back.</span></div>`)}
     ${truncated &&
     html`<div class="filebar-notice" role="status"><${Icon} name="disk" size=${15} /><span>A ${formatSize(disk.size)} file: showing its last part, read-only. Follow shows new lines as they are written.</span></div>`}
     ${disk.readOnly && !truncated && !disk.doc &&

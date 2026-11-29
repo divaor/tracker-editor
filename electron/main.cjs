@@ -22,6 +22,7 @@ const clips = require('./clipHistory.cjs');
 const archives = require('./archives.cjs');
 const { eolFiles, eolScan, eolConvert, eolUndo } = require('./eolConvert.cjs');
 const shellIntegration = require('./shellIntegration.cjs');
+const cliCommand = require('./cliCommand.cjs');
 
 const APP_DIR = path.join(__dirname, '..', 'app');
 const APP_ORIGIN = 'app://editor';
@@ -167,13 +168,25 @@ const launched = [];
 // argv[0] is the program; in development (`electron .`) the app's folder comes too and is not opened.
 const launchOptions = (cwd) => ({ cwd, skip: 1, scheme: LINK_SCHEME, exclude: [app.getAppPath()] });
 function takeLaunch(items) {
+  const allowFolder = (dir) => {
+    if (allowedFolders.includes(dir)) return;
+    allowedFolders.push(dir);
+    saveFolders();
+  };
   for (const item of items) {
-    if (item.dir) {
-      if (!allowedFolders.includes(item.path)) {
-        allowedFolders.push(item.path);
-        saveFolders();
-      }
-    } else allowFile(item.path);
+    // `tinta …` in a terminal (cliCommand.cjs): a name that is not there, nor its folder, is only told.
+    if (item.missing) {
+      launched.push({ path: item.path, missing: true, cli: true });
+      continue;
+    }
+    if (item.dir) allowFolder(item.path);
+    else {
+      // A new name (`create`) is allowed too: saving the empty tab makes it.
+      allowFile(item.path);
+      // `tinta file`, typed in the person's own shell: its folder shows in Folders, so it is
+      // allowed like a pick (the same act as `tinta folder`). Never for Explorer's Open with.
+      if (item.cli && item.folder) allowFolder(item.folder);
+    }
     launched.push(item);
   }
   if (!items.length || !app.isReady()) return;
@@ -900,7 +913,7 @@ ipcMain.handle('term:open', guard(async (event, connId, opts = {}) => {
   const shell = typeof opts.shell === 'string' ? opts.shell.slice(0, 80) : '';
   const stream =
     connId === 'local'
-      ? localShell.openLocalShell({ cols, rows, cwd, shell, hooksDir: path.join(app.getPath('userData'), 'shell-integration'), distros: process.platform === 'win32' && wslDistros ? await wslDistros : [] })
+      ? localShell.openLocalShell({ cols, rows, cwd, shell, hooksDir: path.join(app.getPath('userData'), 'shell-integration'), distros: process.platform === 'win32' && wslDistros ? await wslDistros : [], env: cliTerminalEnv() })
       : await remote.openShell(String(connId), { cols, rows, cwd, keep: typeof opts.keep === 'string' ? opts.keep.slice(0, 40) : '' });
   const id = crypto.randomBytes(6).toString('hex');
   const sender = event.sender;
@@ -3128,6 +3141,12 @@ function loadPrefs() {
     toldAboutTray: Boolean(saved.toldAboutTray),
     // Windows: Open with / Edit with Tinta (on by default where installed; the portable app asks).
     shell: { enabled: saved.shell?.enabled ?? !process.env.PORTABLE_EXECUTABLE_FILE, applied: saved.shell?.applied ?? '' },
+    // The tinta command (cliCommand.cjs): `enabled` null until installed or removed in Settings
+    // (cliEnabled: then on in Windows' installed app only); `applied`: the program its scripts name.
+    cli: {
+      enabled: typeof saved.cli?.enabled === 'boolean' ? saved.cli.enabled : null,
+      applied: typeof saved.cli?.applied === 'string' ? saved.cli.applied : '',
+    },
     // Language servers the person added (lsp:custom-save); ones that no longer check out are dropped.
     lspCustom: (Array.isArray(saved.lspCustom) ? saved.lspCustom : []).flatMap((c) => {
       try {
@@ -3193,6 +3212,68 @@ async function applyShellIntegration() {
     shellError = err.message;
   }
 }
+
+// ---- The tinta command: `tinta file` in any terminal (cliCommand.cjs) ------------------
+// Its scripts are in <userData>/bin and name this copy of Tinta; Settings → Desktop installs and
+// removes it (cli:*). Not on the phone (its Node.js has no real `process.versions.electron`).
+const cliBinDir = () => path.join(app.getPath('userData'), 'bin');
+// Not decided in Settings yet: on in Windows' installed app (not the portable exe, whose own default
+// must not stay in prefs.json for the installed one).
+const cliEnabled = () => prefs?.cli?.enabled ?? (process.platform === 'win32' && app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE);
+let cliTool;
+function cliCommandTool() {
+  if (cliTool !== undefined) return cliTool;
+  cliTool = null;
+  if (!process.versions.electron) return cliTool;
+  const launch = cliCommand.launchOf({ execPath: process.execPath, env: process.env, appPath: app.getAppPath(), defaultApp: Boolean(process.defaultApp), noSandbox: app.commandLine.hasSwitch('no-sandbox') });
+  cliTool = cliCommand.createCliCommand({ binDir: cliBinDir(), launch, applied: () => prefs.cli.applied, loginPath: () => lsp.shellPath() });
+  if (cliTool) cliTool.launch = launch;
+  return cliTool;
+}
+async function cliAnswer(work) {
+  const tool = cliCommandTool();
+  if (!tool) return null;
+  let error = '';
+  try {
+    await work(tool);
+  } catch (err) {
+    error = err.message;
+  }
+  writeJson('prefs.json', prefs);
+  return { ...(await tool.status()), ...(error ? { error } : {}) };
+}
+ipcMain.handle('cli:status', guard(async () => (cliCommandTool() ? cliCommandTool().status() : null)));
+ipcMain.handle('cli:install', guard(() =>
+  cliAnswer(async (tool) => {
+    await tool.install();
+    prefs.cli = { enabled: true, applied: tool.launch.exe };
+  }),
+));
+ipcMain.handle('cli:remove', guard(() =>
+  cliAnswer(async (tool) => {
+    await tool.remove();
+    prefs.cli = { enabled: false, applied: '' };
+  }),
+));
+// At start: put in by default (Windows' installed app, the first time), or its scripts written again
+// when this copy moved (the program they named is gone: a portable exe or an AppImage somewhere
+// else) or this version writes them otherwise. Another copy that still exists keeps it; Settings
+// offers "Use this copy".
+async function applyCliCommand() {
+  const tool = app.isPackaged && cliCommandTool();
+  const { applied } = prefs.cli;
+  if (!tool || !cliEnabled()) return;
+  if (applied === tool.launch.exe ? tool.scriptsCurrent() : applied && fs.existsSync(applied)) return;
+  try {
+    await tool.install({ scriptOnly: Boolean(applied) });
+    prefs.cli.applied = tool.launch.exe;
+    writeJson('prefs.json', prefs);
+  } catch (err) {
+    console.warn('The tinta command was not put in', err);
+  }
+}
+// Tinta's own terminals find it at once: its environment does not change when the system's does.
+const cliTerminalEnv = () => (cliEnabled() && fs.existsSync(path.join(cliBinDir(), cliCommand.NAME)) ? cliCommand.withBinOnPath(process.env, cliBinDir(), process.platform) : process.env);
 
 function applyPrefs() {
   registerShortcuts();
@@ -3990,6 +4071,8 @@ function buildMenu() {
 
 app.on('second-instance', (_event, argv, cwd) => {
   showWindow();
+  // `tinta …` from a terminal: Tinta comes to the front (macOS: away from the app in front, Terminal).
+  if (argv.includes(cliCommand.CLI_FLAG) && process.platform === 'darwin') app.focus({ steal: true });
   const link = argv.find((a) => a.startsWith(`${LINK_SCHEME}://`));
   if (link) openLink(link);
   takeLaunch(shellIntegration.launchedPaths(argv, launchOptions(cwd)));
@@ -4027,6 +4110,7 @@ app.whenReady().then(() => {
   // behind it with the files, the shown one empty.
   if (!mainWindow) createWindow();
   applyShellIntegration();
+  applyCliCommand();
   app.on('activate', showWindow);
 });
 

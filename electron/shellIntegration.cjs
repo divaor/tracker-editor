@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { CLI_FLAG } = require('./cliCommand.cjs');
 
 const PROG_ID = 'TrackerEditor.File';
 const VERB = 'TrackerEditor';
@@ -81,16 +82,58 @@ function importReg(content) {
 }
 
 /**
+ * A `tinta` argument naming a line, `file.txt:12` or `file.txt:12:3` (C:\x\file.txt:12 too):
+ * [{ name, line, column }], each way it can be read (`a:1:2` is a at 1:2, or a:1 at line 2), or [].
+ */
+function lineSuffix(arg) {
+  const m = /^(.+?):(\d+)(?::(\d+))?$/.exec(String(arg ?? ''));
+  if (!m || /^[A-Za-z]$/.test(m[1])) return [];
+  const out = [{ name: m[1], line: Number(m[2]), column: m[3] ? Number(m[3]) : undefined }];
+  if (m[3]) out.push({ name: `${m[1]}:${m[2]}`, line: Number(m[3]), column: undefined });
+  return out.filter((w) => w.line > 0);
+}
+
+const statOf = (p) => {
+  try {
+    return fs.statSync(p);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What `tinta <arg>` means when no file or folder has that name (cliCommand.cjs): a file at a line
+ * (`notes.txt:12`), a new file in a folder that is there (`create`: it opens empty and saving makes
+ * it), or `missing` (nor its folder).
+ */
+function commandTarget(arg, cwd) {
+  const ways = lineSuffix(arg);
+  for (const w of ways) {
+    const p = path.resolve(cwd, w.name);
+    if (statOf(p)?.isFile()) return { path: p, dir: false, folder: path.dirname(p), line: w.line, ...(w.column ? { column: w.column } : {}) };
+  }
+  const p = path.resolve(cwd, ways[0]?.name ?? arg);
+  const named = !/[\\/]$/.test(arg) && path.basename(p);
+  if (named && statOf(path.dirname(p))?.isDirectory()) return { path: p, dir: false, folder: path.dirname(p), create: true };
+  return { path: p, dir: false, missing: true };
+}
+
+/**
  * The paths the system gave the app to open (Open with, a file dropped on its icon,
  * the command line, a .desktop file's %U), from an argv: [{ path, dir }]. Switches,
  * tracker-editor:// links and the app's own path are left out; file:// URLs and
  * relative paths (from `cwd`) are turned into paths. `skip` is how many leading
  * arguments are the program; `exclude` lists paths that are not files to open (the
  * app's own folder when it runs as `electron .`).
+ *
+ * From the tinta command (--tinta-cli in argv, typed in the person's own shell) each item has
+ * `cli`, files their `folder` (shown in Folders too), and names that are not there are read as
+ * commandTarget says (a line, a new file, or missing) instead of left out.
  */
 function launchedPaths(argv, { cwd = process.cwd(), skip = 1, scheme = 'tracker-editor', exclude = [] } = {}) {
   const out = [];
   const skipped = new Set(exclude.map((p) => path.resolve(p)));
+  const cli = argv.includes(CLI_FLAG);
   for (const arg of argv.slice(skip)) {
     if (typeof arg !== 'string' || !arg || arg.startsWith('-') || arg.startsWith(`${scheme}:`)) continue;
     let p = arg;
@@ -103,14 +146,12 @@ function launchedPaths(argv, { cwd = process.cwd(), skip = 1, scheme = 'tracker-
     } else if (/^[a-z][a-z0-9+.-]+:\/\//i.test(arg)) continue;
     p = path.resolve(cwd, p);
     if (skipped.has(p)) continue;
-    try {
-      const st = fs.statSync(p);
-      if (st.isFile() || st.isDirectory()) out.push({ path: p, dir: st.isDirectory() });
-    } catch {
-      // not there: ignored
-    }
+    const st = statOf(p);
+    if (st && (st.isFile() || st.isDirectory())) out.push(cli ? { path: p, dir: st.isDirectory(), cli, ...(st.isFile() ? { folder: path.dirname(p) } : {}) } : { path: p, dir: st.isDirectory() });
+    // Not there: ignored, unless typed after tinta.
+    else if (cli && !st && p === path.resolve(cwd, arg)) out.push({ ...commandTarget(arg, cwd), cli });
   }
   return out;
 }
 
-module.exports = { regFile, importReg, launchedPaths, TEXT_EXTS, PROG_ID, VERB };
+module.exports = { regFile, importReg, launchedPaths, lineSuffix, TEXT_EXTS, PROG_ID, VERB };

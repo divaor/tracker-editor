@@ -24,6 +24,28 @@ The builds are not code-signed, so the first launch warns you. On Windows, choos
 
 **Tinta as your editor (Windows).** The installed app adds itself to Explorer: right-click a text or code file → **Open with → Tinta** (it never becomes their default program unless you choose that), **Edit with Tinta** on any file, and **Open in Tinta** on folders (Windows 11: under **Show more options**). The file opens as a tab edited in place; a folder opens in Folders. Turn it on or off in **Settings → Desktop → Tinta in Explorer** (the portable app starts with it off). To make it the default for a type: right-click a file → **Open with → Choose another app → Tinta → Always**. On macOS it is in Finder's **Open With** for text and code files; a file given on the command line (`"Tinta.exe" notes.txt`) opens too.
 
+### The tinta command: open files from a terminal (desktop)
+
+Like VS Code's `code`: in any terminal (cmd, PowerShell, Git Bash, WSL, Terminal, bash, zsh…), `tinta` opens things in Tinta, starting it when it is not running and bringing it to the front.
+
+| Type | What happens |
+| --- | --- |
+| `tinta notes.txt` | The file opens as a tab edited in place, and its folder shows in **Folders** with the file picked. A folder shown already that holds it stays as it is (your project stays open); otherwise its folder is placed as Folders' list places one: beside the others for another drive, else in place of the current one. Several names open several files. |
+| `tinta .` or `tinta some/folder` | The folder shows in Folders. |
+| `tinta notes.txt:12` or `tinta notes.txt:12:5` | It opens at line 12 (column 5), when no file has that whole name. |
+| `tinta new-name.md` | A name that is not there, in a folder that is, opens as an empty tab marked **New file**: **Save** makes it there (nothing is made until then). A name whose folder is not there says **Not found**. |
+| `tinta` | Brings Tinta to the front. |
+
+Relative names are read from the folder you typed them in. A file or folder given to `tinta` can be opened and changed in Tinta from then on, as with one you pick in the open dialog (you typed it yourself).
+
+**Install it**: **Settings → Desktop → The tinta command** (or the command *The tinta command* in Ctrl+Shift+P), which also says where it stands and has **Remove**.
+
+- **Windows**: the installed app puts it in by itself (the portable app from the button): two small scripts in Tinta's own folder (`%APPDATA%\Tracker Editor\bin`: `tinta.cmd` for cmd and PowerShell, `tinta` for Git Bash and WSL), and that folder on your Path (only yours; nothing else in your Path changes). Terminals opened from then on find it; ones open already need opening again, Tinta's own find it at once. Uninstalling Tinta takes it out of your Path.
+- **macOS**: a link `tinta` in `~/.local/bin` when your shell's PATH has that folder, else in `/usr/local/bin`, which asks for an administrator's password.
+- **Linux**: a link `tinta` in `~/.local/bin`. If that folder is not on your PATH yet (Settings says so), log out and in again, or add `export PATH="$HOME/.local/bin:$PATH"` to `~/.profile`.
+
+The scripts name this copy of Tinta. When it moves (a portable exe or an AppImage put somewhere else), Tinta writes them again when it starts; when another copy that is still there wrote them, Settings says so, with **Use this copy**. A `tinta` that is not Tinta's is left alone.
+
 ### Android: the app
 
 The editor as an Android app, with what a web page cannot do: **Open with** from other apps, **Folders** on the phone, **servers** and **terminals**. For Android 7 and later on 64-bit phones (nearly all from the last ten years).

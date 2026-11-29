@@ -158,6 +158,8 @@ export function whereState({ kind, file, repo, disk, sync = {}, server }) {
     // Disconnected with a reason (a container that stopped) is not connected either.
     if (disk.offline || server?.state === 'error' || server?.error) return { text: disk.dirty ? 'Not connected · not saved' : 'Not connected', tone: 'warn', detail: disk.dirty ? `Your edits are kept on this device until you save them ${to}.` : `Reconnect to see changes made ${there}.` };
   }
+  // A name given to `tinta` that is not there yet: saving makes it.
+  if (disk.missing && disk.fresh && !disk.mtimeMs) return { text: 'New file', tone: 'pending', detail: 'Not on disk yet: saving makes it there.' };
   if (disk.missing) return { text: remote ? `Not ${there}` : 'Not on disk', tone: 'error', detail: 'Moved, renamed or deleted. Saving puts it back.' };
   if (disk.conflict) return { text: remote ? `Changed ${there}` : 'Changed on disk', tone: 'error', detail: 'Changed elsewhere while you edited it here: compare, reload, or keep yours.' };
   if (disk.saving) return { text: 'Saving…', tone: 'busy' };
