@@ -9,7 +9,12 @@ import { APP_VERSION } from '../app/js/version.js';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const appDir = path.join(root, 'app');
 
+// draw.io (app/vendor/drawio/) is fetched at build time and git-ignored (scripts/drawio.mjs): never
+// precached (its frame is sandboxed: no service worker controls it), so not listed here.
+const DRAWIO_DIR = path.join(appDir, 'vendor', 'drawio');
+
 async function listFiles(dir) {
+  if (dir === DRAWIO_DIR) return [];
   const entries = await readdir(dir, { withFileTypes: true });
   const files = await Promise.all(
     entries.map((e) => (e.isDirectory() ? listFiles(path.join(dir, e.name)) : [path.join(dir, e.name)])),

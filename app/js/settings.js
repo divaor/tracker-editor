@@ -52,6 +52,9 @@ export const DEFAULT_SETTINGS = {
   // the place's system (Windows: CRLF; Linux, macOS, Android, Docker, WSL: LF; a server's own), or
   // 'crlf' / 'lf' for all. Batch files are always CRLF and shell scripts LF; an .editorconfig wins.
   lineEndings: 'auto',
+  // draw.io diagrams (the diagram editor's own words): '' the system's language when it is Spanish or
+  // Portuguese (else English), or 'en', 'es', 'pt'.
+  diagramLanguage: '',
   // Problems as you type (JSON, YAML, XML, HTML, code), a guide at each indentation level,
   // brackets colored by how deep they are, and the enclosing function or section kept at the top.
   problems: true,

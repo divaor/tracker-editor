@@ -14,6 +14,7 @@ import { Menu, MenuButton } from './menu.js';
 import { connDetail, connIcon, connLabel, contentPlace, hasShell, isContentPath, isPlace, isRemotePath, kindHint, KINDS, kindOfKey, protocolName, remoteAddress, remoteParts, whereState } from '../where.js';
 import { diskReadOnly } from '../diskTabs.js';
 import { documentLabel } from '../docTypes.js';
+import { exportName } from '../drawio.js';
 import { readsAloud } from '../docSpeech.js';
 import { server, serverStatus } from '../servers.js';
 import { mirrorOf } from '../mirrors.js';
@@ -543,7 +544,7 @@ export function RunGroup({ run, actions }) {
 const withSeparator = (items) => (items.length ? [{ separator: true }, ...items] : []);
 
 /** The bar of a file on disk (or on a server) edited in place: saving, reloading, following it as it grows. */
-function DiskBar({ disk, buttons, moreItems, locked = false, actions }) {
+function DiskBar({ disk, buttons, moreItems, locked = false, diagram = false, actions }) {
   const { path, dirty, follow, conflict, missing, truncated, offline } = disk;
   const remote = isRemotePath(path);
   const srv = remote ? serverOf(path) : null;
@@ -575,7 +576,7 @@ function DiskBar({ disk, buttons, moreItems, locked = false, actions }) {
         title=${disk.asText ? 'Show it as it looks again' : 'Its text in the editor: to select, search (Ctrl+F) and copy'} onClick=${() => actions.documentAsText(path, !disk.asText)}>
         <${Icon} name=${disk.asText ? 'eye' : 'file'} size=${15} /><span class="label">${disk.asText ? 'As it looks' : 'As text'}</span>
       </button>`}
-      ${!disk.doc && !locked &&
+      ${!disk.doc && !locked && !diagram &&
       html`<button type="button" class="btn ghost sm ${follow ? 'on' : ''}" aria-pressed=${follow} disabled=${missing}
         title=${follow ? 'Stop following (the file becomes editable)' : 'Follow the file as it grows, like tail -f (read-only meanwhile)'} onClick=${() => actions.followDisk(path, !follow)}>
         <${Icon} name="follow" size=${15} /><span class="label">Follow</span>
@@ -620,12 +621,39 @@ function DiskBar({ disk, buttons, moreItems, locked = false, actions }) {
  * here only what needs no text; open, a Lock button and its options, and nothing that sends its
  * text or name elsewhere (the model, Claude, other apps, comparisons).
  */
-export function FileBar({ file, repo, disk, sealed, locked = null, projects, canPreview, preview, settings, sync, run = null, actions }) {
+export function FileBar({ file, repo, disk, sealed, locked = null, projects, canPreview, preview, settings, sync, run = null, diagram = null, actions }) {
   const previewButton =
     canPreview &&
     html`<button type="button" class="btn ghost sm ${preview ? 'on' : ''}" aria-pressed=${preview} title="Show a reading view next to the text" onClick=${actions.togglePreview}><${Icon} name="eye" size=${15} /><span class="label">Preview</span></button>`;
   const listenButton = html`<button type="button" class="btn ghost sm" title="Read aloud from the cursor, or the selection (Alt+R)" onClick=${actions.readAloud}><${Icon} name="volume" size=${15} /><span class="label">Listen</span></button>`;
   const shareButton = html`<button type="button" class="btn ghost sm" title="Share: WhatsApp, Teams, email, copy…" onClick=${actions.share}><${Icon} name="share" size=${15} /><span class="label">Share</span></button>`;
+  // A draw.io diagram (app.js diagramTab: { shown, editor, exports }): shown as a diagram (draw.io in
+  // the editor's place) or as text; exported as a picture next to its file.
+  const diagramButton =
+    diagram?.editor &&
+    html`<button type="button" class="btn ghost sm ${diagram.shown ? '' : 'on'}" aria-pressed=${!diagram.shown}
+      title=${diagram.shown ? 'Its XML in the editor: to search, copy or change it by hand' : 'Show it as a diagram again (draw.io)'} onClick=${() => actions.diagramAsText()}>
+      <${Icon} name=${diagram.shown ? 'file' : 'diagram'} size=${15} /><span class="label">${diagram.shown ? 'As text' : 'As diagram'}</span>
+    </button>`;
+  const diagramItems = () => {
+    if (!diagram) return [];
+    const exportItem = (kind, label) =>
+      diagram.exports && {
+        label,
+        icon: 'image',
+        hint: diagram.shown ? `${exportName(disk.name, kind)} next to it, the diagram inside` : 'Show it as a diagram first',
+        disabled: !diagram.shown,
+        run: () => actions.exportDiagram(kind),
+      };
+    const items = [
+      diagram.editor && { label: diagram.shown ? 'Show as text' : 'Show as a diagram', icon: diagram.shown ? 'file' : 'diagram', run: () => actions.diagramAsText() },
+      exportItem('svg', 'Export as SVG'),
+      exportItem('png', 'Export as PNG'),
+    ].filter(Boolean);
+    return items.length ? [...items, { separator: true }] : [];
+  };
+  // What edits text: not for a diagram shown as one.
+  const texty = !diagram?.shown;
   const docItems = () => [
     { label: 'Open with its program', icon: 'external', run: () => actions.openOutside(disk.path) },
     inFolders(disk.path) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(disk.path) },
@@ -658,6 +686,7 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
   ];
   const moreItems = (id) => [
     ...(locked ? lockItems() : []),
+    ...diagramItems(),
     disk && inFolders(disk.path) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(disk.path) },
     disk && !isRemotePath(disk.path) && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(disk.path) },
     disk && isContentPath(disk.path) && window.desktop?.android && { label: 'Open with another app…', icon: 'external', run: () => actions.openWithApp(disk.path) },
@@ -669,25 +698,25 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
     disk && !locked && !diskReadOnly(disk) && { label: 'Line endings…', icon: 'eol', hint: `${eolStatus(disk).text}: Windows (CRLF) or Unix (LF)`, run: () => actions.lineEndingsMenu() },
     disk && { separator: true },
     id && { label: 'Details…', icon: 'tag', run: () => actions.openDialog({ type: 'file', id }) },
-    !disk?.follow && { label: 'Format document (Shift+Alt+F)', icon: 'code', run: () => actions.formatDocument() },
-    { label: 'Text tools: case, sort, duplicates, trim…', icon: 'edit', run: () => actions.openDialog({ type: 'help', query: 'Edit and text' }) },
-    { label: 'Outline and links (Ctrl+Shift+O)', icon: 'list', run: actions.toggleOutline },
-    { label: 'Filter lines (Alt+L)', icon: 'search', run: actions.toggleFilter },
-    { label: 'Record or stop a macro (Ctrl+Shift+R)', icon: 'play', run: actions.toggleRecording },
-    { label: 'Run the macro…', icon: 'skipForward', run: actions.runMacro },
+    texty && !disk?.follow && { label: 'Format document (Shift+Alt+F)', icon: 'code', run: () => actions.formatDocument() },
+    texty && { label: 'Text tools: case, sort, duplicates, trim…', icon: 'edit', run: () => actions.openDialog({ type: 'help', query: 'Edit and text' }) },
+    texty && { label: 'Outline and links (Ctrl+Shift+O)', icon: 'list', run: actions.toggleOutline },
+    texty && { label: 'Filter lines (Alt+L)', icon: 'search', run: actions.toggleFilter },
+    texty && { label: 'Record or stop a macro (Ctrl+Shift+R)', icon: 'play', run: actions.toggleRecording },
+    texty && { label: 'Run the macro…', icon: 'skipForward', run: actions.runMacro },
     !disk && { label: 'History', icon: 'history', run: actions.showHistory },
     disk && actions.gitWorksAt?.(disk.path) && { label: 'History (Git)', icon: 'history', hint: 'Its commits, through its renames', run: () => actions.fileHistory(disk.path) },
     !locked && { label: 'Compare with…', icon: 'columns', run: actions.compareWith },
     !locked && { label: 'Compare with clipboard', icon: 'copy', run: actions.compareWithClipboard },
-    { label: 'Text from an image…', icon: 'scan', run: actions.imageToText },
-    dictationSupported() && !disk?.follow && { label: 'Dictate', icon: 'mic', run: actions.startDictation },
-    window.desktop?.ocr && { label: 'Text from a screenshot…', icon: 'scan', run: actions.screenshotToText },
-    id && { label: 'Send checklist to tracker…', icon: 'checklist', run: actions.sendChecklist },
-    window.desktop?.typing && { label: 'Type into another window', icon: 'keyboard', run: () => actions.typeOut() },
+    texty && { label: 'Text from an image…', icon: 'scan', run: actions.imageToText },
+    texty && dictationSupported() && !disk?.follow && { label: 'Dictate', icon: 'mic', run: actions.startDictation },
+    texty && window.desktop?.ocr && { label: 'Text from a screenshot…', icon: 'scan', run: actions.screenshotToText },
+    texty && id && { label: 'Send checklist to tracker…', icon: 'checklist', run: actions.sendChecklist },
+    texty && window.desktop?.typing && { label: 'Type into another window', icon: 'keyboard', run: () => actions.typeOut() },
     !locked && { label: disk && !isRemotePath(disk.path) && !isContentPath(disk.path) ? 'Copy for Claude (the path)' : 'Copy for Claude (name and text)', icon: 'claude', run: () => actions.copyForClaude(store.session.active) },
-    settings.llm.enabled && !locked && { label: 'Ask the model… (Ctrl+K)', icon: 'sparkle', run: actions.askSelection },
-    { label: 'Insert snippet…', icon: 'snippet', run: actions.openSnippets },
-    id && { label: 'Save as snippet', icon: 'snippet', run: actions.saveSnippet },
+    texty && settings.llm.enabled && !locked && { label: 'Ask the model… (Ctrl+K)', icon: 'sparkle', run: actions.askSelection },
+    texty && { label: 'Insert snippet…', icon: 'snippet', run: actions.openSnippets },
+    texty && id && { label: 'Save as snippet', icon: 'snippet', run: actions.saveSnippet },
     id && { label: store.get(id)?.snippet ? 'Not a snippet' : 'Use as a snippet', icon: 'snippet', run: () => actions.toggleSnippet(id) },
     id && settings.llm.enabled && !locked && !store.get(id)?.encrypted && { label: 'Suggest project and tags', icon: 'sparkle', run: actions.suggestFiling },
     // A locked note is encrypted by its own password (not the vault's passphrase).
@@ -699,7 +728,8 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
   if (disk?.doc) return html`<${DiskBar} disk=${disk} buttons=${[(disk.asText || readsAloud(disk.doc)) && listenButton, shareButton]} moreItems=${docItems} actions=${actions} />`;
   if (disk && locked && !locked.open) return html`<${DiskBar} disk=${disk} locked buttons=${[]} moreItems=${lockedItems} actions=${actions} />`;
   if (disk && locked) return html`<${DiskBar} disk=${disk} locked buttons=${[lockButton, previewButton, listenButton]} moreItems=${() => moreItems()} actions=${actions} />`;
-  if (disk) return html`<${DiskBar} disk=${disk} buttons=${[run && html`<${RunGroup} run=${run} actions=${actions} />`, previewButton, listenButton, shareButton]} moreItems=${() => moreItems()} actions=${actions} />`;
+  if (disk && diagram?.shown) return html`<${DiskBar} disk=${disk} diagram buttons=${[diagramButton, shareButton]} moreItems=${() => moreItems()} actions=${actions} />`;
+  if (disk) return html`<${DiskBar} disk=${disk} buttons=${[run && html`<${RunGroup} run=${run} actions=${actions} />`, diagramButton, previewButton, listenButton, shareButton]} moreItems=${() => moreItems()} actions=${actions} />`;
   if (repo) {
     // A tracker document: its item's title and project; the path is in the tooltip.
     const doc = store.doc(repo.path);
@@ -709,8 +739,9 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
       <span class="filebar-note" title=${`From the tracker: ${repo.path}`}><span class="filebar-title">${doc?.item.title || repo.name}</span></span>
       ${doc?.project && html`<${ProjectChip} project=${project} name=${doc.project} />`}
       <span class="spacer" />
-      ${previewButton}
-      ${listenButton}
+      ${diagramButton}
+      ${texty && previewButton}
+      ${texty && listenButton}
       ${shareButton}
       <${MenuButton} label="More" items=${() => moreItems()} />
     </div>`;
@@ -762,10 +793,11 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
       <button type="button" class="btn ghost sm" title="Name, project, tags and language" onClick=${() => actions.openDialog({ type: 'file', id: file.id })}><${Icon} name="tag" size=${14} />${file.tags.length ? 'Edit' : 'Tags'}</button>
     </span>
     <span class="spacer" />
-    ${previewButton}
-    ${listenButton}
+    ${diagramButton}
+    ${texty && previewButton}
+    ${texty && listenButton}
     ${shareButton}
-    ${settings.llm.enabled && html`<button type="button" class="btn ghost sm" title="Summarize with the model" onClick=${actions.summarize}><${Icon} name="sparkle" size=${15} /><span class="label">Summarize</span></button>`}
+    ${settings.llm.enabled && texty && html`<button type="button" class="btn ghost sm" title="Summarize with the model" onClick=${actions.summarize}><${Icon} name="sparkle" size=${15} /><span class="label">Summarize</span></button>`}
     <button type="button" class="btn ghost sm" title=${linked.length ? `On the tracker: ${linked.map((i) => i.title).join(', ')}` : 'Add to the tracker as a task, idea or doc to read'}
       onClick=${() => actions.openDialog({ type: 'send', id: file.id })}>
       <${Icon} name="send" size=${15} /><span class="label">${linked.length ? 'In Rumbo' : 'Send to Rumbo'}</span>
@@ -925,7 +957,7 @@ function ServerStatus({ lsp, open, actions }) {
   </button>`;
 }
 
-export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals }) {
+export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false }) {
   const setLanguage = (value) => file && actions.patch(file.id, { language: value === 'auto' ? '' : value });
   let state = '';
   const kind = file ? 'synced' : repo ? 'doc' : disk ? (isRemotePath(disk.path) ? 'remote' : 'disk') : null;
@@ -991,14 +1023,16 @@ export function StatusBar({ recording, big, cursor, language, file, repo, disk, 
     </button>`}
     ${cursor && html`<span class="status-item">Ln ${cursor.line}, Col ${cursor.column}${cursor.selected ? ` (${cursor.selected} selected)` : ''}${cursor.cursors > 1 ? ` · ${cursor.cursors} cursors` : ''}</span>`}
     ${cursor && html`<span class="status-item hide-narrow">${cursor.lines} lines</span>`}
+    ${diagram && html`<span class="status-item" title="Shown as a diagram (draw.io); As text shows its XML">draw.io diagram</span>`}
     ${file &&
+    !diagram &&
     html`<label class="status-item status-select" title="Language (highlighting)">
       <select value=${file.language || 'auto'} onChange=${(e) => setLanguage(e.currentTarget.value)} aria-label="Language">
         <option value="auto">${file.language ? 'Auto (by name)' : `${language} (auto)`}</option>
         ${languageNames().map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
       </select>
     </label>`}
-    ${(repo || disk) && html`<span class="status-item">${disk?.doc ? documentLabel(disk.name) : language || PLAIN_TEXT}</span>`}
+    ${(repo || disk) && !diagram && html`<span class="status-item">${disk?.doc ? documentLabel(disk.name) : language || PLAIN_TEXT}</span>`}
     ${cursor?.indent && html`<${IndentButton} indent=${cursor.indent} actions=${actions} />`}
     <${TextSizeButton} size=${clampFont(settings.fontSize)} actions=${actions} />
     <button type="button" class="status-item status-btn-text ${settings.wordWrap ? 'on' : ''}" title="Word wrap (Alt+Z)" aria-pressed=${settings.wordWrap} onClick=${() => saveSettings({ wordWrap: !getSettings().wordWrap })}>

@@ -1581,6 +1581,15 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
         const st = await s.stat(p);
         return { mtimeMs: st?.mtimeMs ?? Date.now(), size: st?.size ?? 0 };
       }),
+    /** Bytes made here (a diagram's PNG) into a file: a new one (refused when one is there) or `replace` it. */
+    writeBytes: (uri, bytes, { replace = false } = {}) =>
+      withPath(uri, async (s, p) => {
+        if (!replace && (await s.stat(p))) throw new Error(`${posix.basename(p)} is there already.`);
+        if (s.writeChecked) return s.writeChecked(p, bytes, {});
+        await s.write(p, bytes);
+        const st = await s.stat(p);
+        return { mtimeMs: st?.mtimeMs ?? Date.now(), size: st?.size ?? 0 };
+      }),
     stat: (uri) =>
       withPath(uri, async (s, p) => {
         const st = await s.stat(p);

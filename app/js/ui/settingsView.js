@@ -211,6 +211,14 @@ function EditorCard({ settings, actions }) {
           <option value="lf">Unix (LF) everywhere</option>
         </select>
       </${Field}>
+      <${Field} label="Language of the diagram editor" hint="draw.io's menus and panels for .drawio files (the words in the diagrams stay as they are)">
+        <select value=${settings.diagramLanguage ?? ''} onChange=${(e) => saveSettings({ diagramLanguage: e.currentTarget.value })}>
+          <option value="">Like the system (English unless it is Spanish or Portuguese)</option>
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="pt">Português</option>
+        </select>
+      </${Field}>
       <${Check} checked=${settings.problems !== false} label="Show problems as you type" hint="JSON, YAML, XML, HTML, CSS and code: Ctrl+Shift+M lists them, F8 goes to the next"
         onChange=${(v) => saveSettings({ problems: v })} />
       <${Check} checked=${settings.emmet !== false} label="Emmet: Tab expands abbreviations in HTML, XML and JSX" hint="ul>li*3, div.card, a[href], ! for a page"

@@ -25,6 +25,8 @@ const shellIntegration = require('./shellIntegration.cjs');
 const cliCommand = require('./cliCommand.cjs');
 
 const APP_DIR = path.join(__dirname, '..', 'app');
+// draw.io, fetched at build time (scripts/drawio.mjs): served to its sandboxed frame with CORS.
+const DRAWIO_DIR = path.join(APP_DIR, 'vendor', 'drawio');
 const APP_ORIGIN = 'app://editor';
 const LINK_SCHEME = 'tracker-editor';
 const REPO_URL = 'https://github.com/divaor/tracker-editor';
@@ -1333,6 +1335,20 @@ ipcMain.handle('disk:write', guard((_e, file, text, opts) => {
   // Pages served from its folder reload (Run's browser page, the preview with its scripts).
   if (!saved.conflict) previewHost?.changed(file);
   return saved;
+}));
+// Bytes made by the page (a draw.io diagram's PNG export, ui/diagramView.js) into a file allowed as
+// disk:write's are: a new one (refused when one is there) or, with `replace`, over it.
+const MAX_BYTES_WRITE = 200 * 1024 * 1024;
+ipcMain.handle('disk:write-bytes', guard((_e, file, bytes, { replace = false } = {}) => {
+  if (!(bytes instanceof Uint8Array) || !bytes.length) throw new Error('Nothing to save');
+  if (bytes.length > MAX_BYTES_WRITE) throw new Error('That is too large to save.');
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (isRemote(file)) return remote.writeBytes(file, data, { replace: Boolean(replace) });
+  const target = checkFile(file);
+  fs.writeFileSync(target, data, { flag: replace ? 'w' : 'wx' });
+  previewHost?.changed(target);
+  const stat = fs.statSync(target);
+  return { mtimeMs: stat.mtimeMs, size: stat.size };
 }));
 ipcMain.handle('disk:stat', guard((_e, file) => {
   // A server that cannot be reached throws, so the page can tell it from a missing file.
@@ -4111,11 +4127,23 @@ app.on('open-url', (event, url) => {
 });
 
 app.whenReady().then(() => {
-  protocol.handle('app', (request) => {
+  protocol.handle('app', async (request) => {
     const { pathname } = new URL(request.url);
     const relative = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
     const filePath = path.normalize(path.join(APP_DIR, relative));
     if (!filePath.startsWith(APP_DIR + path.sep)) return new Response('Not found', { status: 404 });
+    // The diagram editor (draw.io, ui/diagramView.js) runs in a frame sandboxed without
+    // allow-same-origin: an opaque origin, whose requests for its own files (strings, shapes) come
+    // from "null". Its folder alone says anyone may read it; only GET.
+    if (filePath.startsWith(DRAWIO_DIR + path.sep)) {
+      if (request.method !== 'GET') return new Response('', { status: 405 });
+      // A picture a diagram names that is not there (draw.io asks, and shows a placeholder).
+      if (!fs.existsSync(filePath)) return new Response('Not found', { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+      const res = await net.fetch(pathToFileURL(filePath).toString());
+      const headers = new Headers(res.headers);
+      headers.set('Access-Control-Allow-Origin', '*');
+      return new Response(res.body, { status: res.status, headers });
+    }
     return net.fetch(pathToFileURL(filePath).toString());
   });
   buildMenu();

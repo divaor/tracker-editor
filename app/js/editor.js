@@ -118,6 +118,7 @@ import { DASHED_LANGUAGES, wordAt } from './codeNav.js';
 import { definesNames } from './codeMenu.js';
 import { createDiffView, unifiedDiff } from './diffView.js';
 import { conflictAction, conflictAt as conflictAtPos, conflictInfoOf, conflictLintActions, conflictProblems, conflictResolution, conflictsIn, conflictTexts, conflictView, gotoConflict as gotoConflictIn, hasConflictBlocks, setConflictInfo } from './conflictView.js';
+import { isDiagramName } from './drawio.js';
 
 export { languages };
 
@@ -149,7 +150,8 @@ export const languageNames = () => [PLAIN_TEXT, ...languages.map((l) => l.name).
 export function findLanguage(name, chosen = '') {
   if (chosen === PLAIN_TEXT) return null;
   if (chosen) return LanguageDescription.matchLanguageName(languages, chosen, false);
-  return LanguageDescription.matchFilename(languages, name) ?? null;
+  // A draw.io diagram (name.drawio, name.dio) is XML.
+  return LanguageDescription.matchFilename(languages, name) ?? (isDiagramName(name) ? LanguageDescription.matchLanguageName(languages, 'XML', false) : null) ?? null;
 }
 
 /** A guess for untitled tabs from what was pasted. */

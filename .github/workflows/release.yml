@@ -52,6 +52,19 @@ jobs:
             tail -n 30 test-output.txt
           fi
           exit $code
+      # The diagram editor (draw.io, about 40 MB, never committed): the pinned tag fetched by
+      # scripts/drawio.mjs into app/vendor/drawio/, which the installers carry; kept between runs.
+      - uses: actions/cache@v5
+        with:
+          path: .cache/drawio
+          key: drawio-${{ hashFiles('scripts/drawio.mjs') }}
+      - run: npm run drawio
+      - name: Check the diagram editor is in the app
+        shell: bash
+        run: |
+          for f in tinta.html version.json files.json LICENSE js/app.min.js js/PreConfig.js resources/dia.txt; do
+            test -s "app/vendor/drawio/$f" || { echo "::error::app/vendor/drawio/$f is missing"; exit 1; }
+          done
       - run: npx electron-builder --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

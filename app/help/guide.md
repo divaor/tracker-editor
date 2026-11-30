@@ -1020,6 +1020,20 @@ PDFs, e-books (EPUB, FictionBook), Word and OpenDocument text (`.docx`, `.odt`),
 - Changed elsewhere, it is shown again; **Reload** reads it again. Nothing here changes the file.
 - Not shown here: old `.doc`, `.xls` and `.ppt` files and Pages, Numbers and Keynote files (they open with their program). Pictures in Windows-only formats (EMF, WMF) show as **[picture]**.
 
+### draw.io diagrams (desktop, web app)
+
+Diagrams made with draw.io (diagrams.net) — files named `.drawio`, `.dio` or `.drawio.xml` — open **as diagrams**, in draw.io's own editor inside the tab: from Folders (a double-click or `Enter`), `Ctrl+O`, quick open, a server's folder, or **My files** and Rumbo documents with those names. Draw, move, connect, restyle and add shapes as in draw.io: the shape libraries on the left (**+ More Shapes** adds AWS, Azure, Google Cloud, Cisco, Kubernetes, network and many more; the search box finds shapes), the style panel on the right.
+
+- **Saving**: every change makes the tab unsaved (its dot), as typing does; `Ctrl+S` (also with the diagram focused) or **Save** writes the `.drawio` file, in place, with its line endings. Closing the tab asks first. `Ctrl+Z` / `Ctrl+Y` undo and redo inside the diagram. `Ctrl+P` opens Tinta's quick open from the diagram too.
+- **As text** (in the file bar) shows its XML in the editor: search it, copy it, change it by hand. **As diagram** shows it again with your changes. The file is plain XML (never compressed), so Git shows what changed.
+- **New draw.io diagram…** in Folders' menus (a folder's, the empty space's, a section head's) names a new `.drawio` there (`.drawio` is added for you) and opens it. The command palette's **New draw.io diagram** does the same in the folder you are in, or makes one in My files when Folders is not shown.
+- **Export as SVG** and **Export as PNG** (⋯ in the file bar, for files in a folder, desktop) write `name.svg` / `name.png` next to the `.drawio`, light, with the diagram inside (draw.io opens them again); one that is there already is replaced only after you say so.
+- **Folders' preview** shows a diagram as it looks (read-only).
+- Changed elsewhere (a script, Git, another computer) while saved here, it is read again and shown. A file that is not a diagram, or whose XML is broken, says so (with the line) and **Show it as text** opens its text.
+- **Language**: draw.io's menus follow the system (English, Spanish or Portuguese); **Settings → Editor → Language of the diagram editor** picks one.
+- **Private and offline**: the diagram editor is part of the app (draw.io's own code, Apache-2.0), runs in a sealed frame that cannot see your other files, settings or keys, and **never goes online**: no cloud storage, sign-ins, plugins, AI or export servers, and pictures in a diagram that point to the web are **not loaded** (they show a placeholder; paste the picture into the diagram instead). Links in a diagram open in your browser.
+- Not here: files locked with a password (they open as text), the end of a huge file shown in part, `.drawio.svg` / `.drawio.png` files (they are pictures), draw.io's templates and math (LaTeX) typesetting, and the Android app (diagrams open there as text). A build made without the diagram editor shows diagrams as text and says so.
+
 ## 11. Files on servers (desktop, Android app)
 
 Edit files on your servers as if they were here: **SFTP** (over SSH), **FTPS** (FTP over TLS) or **FTP** (not encrypted; only where nothing else is available). Docker containers and WSL distributions open the same way: see [Docker containers and WSL distributions](#docker-containers-and-wsl-distributions-desktop).
@@ -1255,6 +1269,8 @@ Settings → **Keys** (also **Help → Keys…** on the desktop, or **Keys** in 
 - **Android app: Open a folder does nothing**: it needs **All files access**. Allow it in Android's settings (Apps → Tinta → Permissions, or the screen it opened), come back and tap **Open a folder…** again.
 - **Git in the editor says "Permission denied (publickey)" but `ssh -T` works in PowerShell (Windows)**: Git for Windows uses its own ssh, which does not see Windows' ssh-agent where your key is loaded. Tell Git to use Windows' ssh: `git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe`, then Pull again. Before 0.52 the editor's Fetch, Pull and Push did not follow that setting (they always ran Git's own ssh): update, or set a user environment variable `GIT_SSH_COMMAND` = `C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes` and open the editor again.
 - **Git or another editor says a file "was CRLF" or "needs converting"**: it was made with other line endings than the rest. Click the line endings in the status bar to convert it, or right-click its folder in Folders → **Line endings**. To have new files made one way everywhere, set **Settings → Editor → Line endings of new files**, or put `end_of_line = crlf` (or `lf`) in the project's `.editorconfig`.
+- **A .drawio file opens as XML, with "The diagram editor (draw.io) is not in this build"**: the app was built without it (it is fetched when the app is built: `npm run drawio`). Official builds have it; **As text** still edits the XML.
+- **A picture in a draw.io diagram shows a placeholder**: it points to the web, and diagrams here never go online. Put the picture itself in the diagram instead: copy it and paste it into the diagram (or drop its file there).
 - **Android app: nothing responds, or it closes by itself**: long-press its icon → **Send a log** and send it to whoever helps you with it.
 - **Android app: "The app's file access did not start"**: Folders, servers and terminals need it; the rest of the editor works without it. **Send a log** (the message's reason is in it too).
 - **Android app: "The app's access to files and servers stopped"**: Android ended its file access while the app was in the background. Do it again: it starts again. Terminals on the phone and on servers end with it.

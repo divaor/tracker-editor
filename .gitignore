@@ -3,3 +3,5 @@ dist/
 .DS_Store
 *.log
 android-check/
+.cache/
+app/vendor/drawio/

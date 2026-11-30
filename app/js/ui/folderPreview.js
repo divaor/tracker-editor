@@ -6,6 +6,8 @@ import { formatBytes, timeAgo } from '../format.js';
 import { previewKind } from '../previews.js';
 import { Icon } from './icons.js';
 import { DocumentView } from './documentView.js';
+import { DiagramPeek } from './diagramView.js';
+import { isDiagramName } from '../drawio.js';
 import { ArchivePeek, markArchive } from './archives.js';
 import { PreviewBody } from './preview.js';
 import { Zoomable } from './zoomable.js';
@@ -108,6 +110,8 @@ export function FilePeek({ entry, big = false, onOpen, onOpenOutside, onExtract 
       load=${() => window.desktop.disk.readBytes(entry.path)} onOpenOutside=${big ? undefined : () => onOpenOutside(entry)} bookmarkKey=${big ? entry.path : undefined}
       readKey=${big ? `viewer:${entry.path}` : undefined} listenInBar />`;
   }
+  // A draw.io diagram read whole: shown as one (read-only), else as text.
+  if (isDiagramName(entry.name) && !peek.more) return html`<${DiagramPeek} key=${entry.path} name=${entry.name} text=${peek.text} fallback=${html`<pre class="peek-text">${peek.text}</pre>`} />`;
   const kind = previewKind(entry.name);
   return html`<div class="peek-text-wrap ${kind ? `peek-${kind}` : ''}">
     ${kind ? html`<${PreviewBody} key=${entry.path} kind=${kind} text=${peek.text} name=${entry.name} compact=${!big} autoFocus=${big} />` : html`<pre class="peek-text">${peek.text}</pre>`}
