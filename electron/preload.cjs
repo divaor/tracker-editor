@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('desktop', {
     editorConfig: (path) => ipcRenderer.invoke('disk:editorconfig', path),
     readAppended: (path, offset, opts) => ipcRenderer.invoke('disk:read-appended', path, offset, opts),
     write: (path, text, opts) => ipcRenderer.invoke('disk:write', path, text, opts),
+    // Bytes made here (a diagram's PNG): a new file, or `opts.replace` one there.
+    writeBytes: (path, bytes, opts) => ipcRenderer.invoke('disk:write-bytes', path, bytes, opts),
     stat: (path) => ipcRenderer.invoke('disk:stat', path),
     watch: (path, on = true) => ipcRenderer.invoke('disk:watch', path, on),
     show: (path) => ipcRenderer.invoke('disk:show', path),

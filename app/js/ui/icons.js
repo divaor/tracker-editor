@@ -60,6 +60,7 @@ const PATHS = {
   chevronDown: () => html`<path d="m6 9 6 6 6-6" />`,
   bell: () => html`<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10.3 20a1.9 1.9 0 0 0 3.4 0" />`,
   install: () => html`<rect x="6" y="2" width="12" height="20" rx="2" /><path d="M12 7v7M9 11l3 3 3-3M10 18h4" />`,
+  diagram: () => html`<rect x="3" y="3" width="8" height="6" rx="1.5" /><rect x="13" y="15" width="8" height="6" rx="1.5" /><circle cx="17" cy="6" r="3" /><path d="M7 9v9h6M17 9v6" />`,
   file: () => html`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" />`,
   filePlus: () => html`<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M12 11v6M9 14h6" />`,
   sidebar: () => html`<rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" />`,

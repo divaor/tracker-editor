@@ -21,7 +21,7 @@ import { serverDraftOf } from './sshCommand.js';
 import { diskKey, fileKey, flush, parseKey, repoKey, setEolFallback, store } from './store.js';
 import { diskAvailable, diskReadOnly, openDiskFiles, recheckServerTabs, reloadDiskTab, saveDiskTab, setSaveQuestions, unwatchDisk, watchDiskTabs } from './diskTabs.js';
 import { convertEndings, eolChoices, EOL_NAMES, fileEolOf, keepEols, mixedWords, saveTarget, writeFormat } from './lineEndings.js';
-import { defaultEol, hereEol, newTextFile } from './newText.js';
+import { childOf, defaultEol, hereEol, newTextFile } from './newText.js';
 import { withEols } from './textBytes.js';
 import { connIcon, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
 import { onServers, placeKinds, refreshPlaceKinds, refreshServers, server, servers, watchServers } from './servers.js';
@@ -98,6 +98,8 @@ import { HistoryPanel } from './ui/history.js';
 import { TrashDialog } from './ui/trash.js';
 import { LockedFile } from './ui/encryption.js';
 import { DocumentView } from './ui/documentView.js';
+import { DiagramView, diagramEditor } from './ui/diagramView.js';
+import { blankDiagram, diagramLang, exportName, EXPORTS, isDiagramName } from './drawio.js';
 import { movedBookmarks } from './docBookmarks.js';
 import { TypeOutPanel } from './ui/typeOut.js';
 import { SnippetPicker } from './ui/snippets.js';
@@ -273,6 +275,8 @@ const placeOfKey = (key) => {
 let docReader = null;
 // The Markdown preview's reading (ui/preview.js), used by Alt+R while the preview hides the text.
 let previewReader = null;
+// The diagram shown in the open tab, once draw.io loaded it: { key, export(kind) } (ui/diagramView.js).
+let diagramApi = null;
 
 function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setCompare, setUsagesOf, setSearchSeed }) {
   return useMemo(() => {
@@ -1892,6 +1896,15 @@ export function App() {
   const [preview, setPreview] = useState(() => new Set());
   // The preview in the editor's place (Full view) instead of next to the text.
   const [previewFull, setPreviewFull] = useState(false);
+  // draw.io diagrams (drawio.js, ui/diagramView.js): the tabs shown as text instead of as diagrams,
+  // and whether this build has the diagram editor (null: not known yet; never in the Android app).
+  const [diagramText, setDiagramText] = useState(() => new Set());
+  const [diagramsHere, setDiagramsHere] = useState(() => (isAndroidApp() ? false : null));
+  useEffect(() => {
+    if (diagramsHere === null) diagramEditor().then((v) => setDiagramsHere(Boolean(v)));
+  }, []);
+  // The system's theme changed: a diagram shown follows it (the editor's theme does through applySettings).
+  const [, setSystemTheme] = useState(0);
   const areaEl = useRef(null);
   const splitDrag = useRef({ width: 1, start: 0, ratio: 0.5 });
   const [compare, setCompare] = useState(null);
@@ -2327,7 +2340,10 @@ export function App() {
   );
   useEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => hostRef.current?.applySettings(editorOptions(getSettings()));
+    const onChange = () => {
+      hostRef.current?.applySettings(editorOptions(getSettings()));
+      setSystemTheme((n) => n + 1);
+    };
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
   }, []);
@@ -2421,7 +2437,12 @@ export function App() {
   const activeEncrypted = Boolean(activeFile?.encrypted) || isPrivateKey(activeKey);
   // What hides the editor's text: an encrypted file not unlocked, a locked one not open.
   const textGone = activeSealed || lockShown;
-  const showPreview = Boolean(previewType) && preview.has(activeKey) && !compare && !textGone;
+  // A draw.io diagram (name.drawio, .dio, .drawio.xml) shows as a diagram in the editor's place
+  // (ui/diagramView.js) unless shown as text: never one locked with a password (as previews), the
+  // tail of a huge file, nor where the build has no diagram editor or in the Android app.
+  const diagramTab = Boolean(activeKey && !activeCompare && view === 'editor' && !compare && isDiagramName(activeName) && !activeLocked && !activeSealed && !activeDisk?.doc && !activeDisk?.truncated && !activeRepo?.doc);
+  const diagramShown = diagramTab && diagramsHere !== false && !diagramText.has(activeKey);
+  const showPreview = Boolean(previewType) && preview.has(activeKey) && !compare && !textGone && !diagramShown;
   // A document (PDF, e-book, Word…) shows as it looks, in the editor's place, unless "As text".
   const docShown = Boolean(((activeDisk?.doc && !activeDisk.asText) || activeRepo?.doc) && view === 'editor' && !compare);
   // A comparison belongs to its tab.
@@ -2432,7 +2453,7 @@ export function App() {
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    if (!activeKey || view !== 'editor' || (!activeFile && !activeRepo && !activeDisk) || activeSealed || docShown || (activeLocked && !lockOpen)) {
+    if (!activeKey || view !== 'editor' || (!activeFile && !activeRepo && !activeDisk) || activeSealed || docShown || diagramShown || (activeLocked && !lockOpen)) {
       host.hide();
       return;
     }
@@ -2447,7 +2468,19 @@ export function App() {
     // Code gets its language server (started when needed).
     attachLanguageServer(activeKey);
     if (!isNarrow()) host.focus();
-  }, [activeKey, view, Boolean(activeFile || activeRepo || activeDisk), activeSealed, docShown, activeLocked, lockOpen]);
+  }, [activeKey, view, Boolean(activeFile || activeRepo || activeDisk), activeSealed, docShown, diagramShown, activeLocked, lockOpen]);
+  // A diagram shown as text where this build has no diagram editor (or in the Android app): said once.
+  const diagramTold = useRef(false);
+  useEffect(() => {
+    if (!diagramTab || diagramsHere !== false || diagramTold.current) return;
+    diagramTold.current = true;
+    toast(
+      isAndroidApp()
+        ? 'draw.io diagrams open as text in the Android app: the diagram editor is in the desktop app and the web app.'
+        : 'The diagram editor (draw.io) is not in this build, so the diagram shows as text. Builds made after npm run drawio have it.',
+      { timeout: 10000 },
+    );
+  }, [diagramTab, diagramsHere]);
 
   /**
    * The language server of a tab shown: a disk tab's on this computer, or on its SSH server
@@ -3659,7 +3692,88 @@ export function App() {
     if (k.kind === 'file' && store.isSealed(k.id)) return 'Unlock the encrypted file first.';
     if (locks.isLocked(key) || (k.kind === 'disk' && lockedDisk(k.path))) return 'A file locked with a password shows in the main pane only.';
     if ((k.kind === 'disk' && store.diskTab(k.path)?.doc && !store.diskTab(k.path)?.asText) || (k.kind === 'repo' && store.repoTab(k.path)?.doc)) return 'A document shows in the main pane only.';
+    if (isDiagramName(tabName(key)) && diagramsHere !== false && !diagramText.has(key)) return 'A diagram shows in the main pane only (As text puts its XML in a pane).';
     return null;
+  };
+
+  // ---- draw.io diagrams (drawio.js, ui/diagramView.js) ----
+  /** A change made in a diagram: the tab's text, as typing makes it (the tab is unsaved until saved). */
+  actions.diagramText = (key, xml) => {
+    const k = parseKey(key);
+    if (!k || typeof xml !== 'string' || locks.isLocked(key)) return;
+    if (k.kind === 'disk') {
+      const tab = store.diskTab(k.path);
+      if (!tab || tab.doc || diskReadOnly(tab) || tab.text === xml) return;
+      store.setDiskText(k.path, xml);
+    } else if (k.kind === 'repo') {
+      if (!store.repoTab(k.path) || store.repoTab(k.path).text === xml) return;
+      store.setRepoText(k.path, xml);
+    } else if (k.kind === 'file') {
+      if (!store.get(k.id) || store.isSealed(k.id)) return;
+      store.setText(k.id, xml);
+    } else return;
+    // The editor's state of the tab keeps up, so As text shows this (and edits there start from it).
+    hostRef.current?.replaceText(key, xml);
+  };
+  /** A diagram tab shown as text (its XML in the editor; `line` to go to) or as a diagram again. */
+  actions.diagramAsText = (key = store.session.active, on = !diagramText.has(key), line = 0) => {
+    if (!key) return;
+    hostRef.current?.flushAll();
+    setDiagramText((was) => {
+      const next = new Set(was);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+    if (on && line) setTimeout(() => hostRef.current?.reveal(line, 1, 0), 80);
+  };
+  /** A key draw.io passes on (drawio.js FRAME_COMMANDS): Ctrl+S saves (or syncs) as in the text, the rest by name. */
+  actions.diagramCommand = (id) => {
+    if (id === 'sync') return actions.saveOrSync();
+    if (id) actions.command(id);
+  };
+  /**
+   * The diagram exported next to its file ("network.drawio" → network.svg / network.png), with the
+   * diagram inside (draw.io opens them again); asked first when one is there already.
+   */
+  actions.exportDiagram = async (kind) => {
+    const key = store.session.active;
+    const k = parseKey(key);
+    const tab = k?.kind === 'disk' ? store.diskTab(k.path) : null;
+    if (!tab || !EXPORTS[kind] || !window.desktop?.folders || isContentPath(tab.path)) return toast('Exporting works for diagrams in a folder, in the desktop app.');
+    if (!diagramApi || diagramApi.key !== key) return toast('Show it as a diagram first: the picture is made from the diagram.');
+    const dir = parentDir(tab.path);
+    const name = exportName(tab.name, kind);
+    const target = childOf(dir, name);
+    let there = false;
+    try {
+      there = ((await window.desktop.folders.existing(dir, [name])) ?? []).length > 0;
+    } catch {
+      there = false;
+    }
+    if (there && !confirm(`${name} is in that folder already. Replace it with this diagram's picture?`)) return;
+    try {
+      const out = await diagramApi.export(kind);
+      if (out.text !== undefined) {
+        if (there) {
+          const saved = await window.desktop.disk.write(target, out.text, { eol: 'lf', force: true });
+          if (saved?.conflict) throw new Error(`${name} could not be replaced.`);
+        } else await window.desktop.folders.newFile(dir, name, { text: out.text });
+      } else await window.desktop.disk.writeBytes(target, out.bytes, { replace: there });
+      // A tab of the picture shows the new one.
+      actions.reloadCleanDiskTabs([target]);
+      toast(`Exported ${name}`, { action: { label: 'Show it in Folders', run: () => actions.showFolderOf(target) } });
+    } catch (err) {
+      toast(`Not exported: ${ipcMessage(err)}`, { kind: 'error', timeout: 8000 });
+    }
+  };
+  /**
+   * A new diagram: named in Folders' working folder when Folders shows (its New menus do the same),
+   * else a new file in My files (synced) holding an empty diagram.
+   */
+  actions.newDiagram = () => {
+    if (runInFolders('drawio-new')) return;
+    actions.newFile({ name: uniqueName('Diagram.drawio', store.live().map((f) => f.name)), text: blankDiagram() });
   };
 
   // ---- Files locked with a password (locked.js, lockedTabs.js, ui/locked.js) ----
@@ -5932,6 +6046,15 @@ export function App() {
       new: () => actions.newFile(),
       'open-disk': () => actions.openFromDisk(),
       'save-copy': () => actions.saveCopy(),
+      'drawio-new': () => actions.newDiagram(),
+      'drawio-text': () =>
+        !isDiagramName(tabName(store.session.active ?? ''))
+          ? toast('Open a draw.io diagram (.drawio) first.')
+          : diagramsHere === false
+            ? toast(isAndroidApp() ? 'draw.io diagrams open as text in the Android app.' : 'The diagram editor (draw.io) is not in this build: diagrams show as text.')
+            : actions.diagramAsText(),
+      'drawio-export-svg': () => actions.exportDiagram('svg'),
+      'drawio-export-png': () => actions.exportDiagram('png'),
       'line-endings': () => actions.lineEndingsMenu(),
       'locked-new': () => actions.newLockedFile(),
       'locked-lock': () => actions.lockFile(),
@@ -6300,7 +6423,8 @@ export function App() {
       <div class="editor-view" hidden=${view === 'settings'}>
         <${TabBar} session=${store.session} projects=${projects} settings=${settings} actions=${actions} />
         ${activeKey && !activeCompare && html`<${FileBar} file=${activeFile} repo=${activeRepo} disk=${activeDisk} sealed=${activeSealed} locked=${activeLocked ? { open: lockOpen } : null} projects=${projects} language=${languageName} sync=${sync}
-          canPreview=${Boolean(previewType)} preview=${showPreview} settings=${settings} run=${runInfo()} actions=${actions} />`}
+          canPreview=${Boolean(previewType) && !diagramShown} preview=${showPreview} settings=${settings} run=${diagramShown ? null : runInfo()} actions=${actions}
+          diagram=${diagramTab ? { shown: diagramShown, editor: diagramsHere !== false, exports: diagramsHere !== false && Boolean(activeDisk && window.desktop?.folders && !isContentPath(activeDisk.path)) } : null} />`}
         ${activeKey && filterKeys.has(activeKey) && !compare && !textGone &&
         html`<${FilterBar} key=${activeKey} tabKey=${activeKey} actions=${actions} onClose=${actions.toggleFilter} />`}
         ${dictating && dictating === activeKey && html`<${DictationBar} lang=${settings.dictationLang} onPhrase=${actions.dictate} onStop=${actions.stopDictation} />`}
@@ -6311,7 +6435,7 @@ export function App() {
           ${assist && !gitAssist && !filesAssist && ((activeKey && !activeCompare) || assistStart) && view === 'editor' && !compare && !textGone && html`<${AssistPanel} key=${`${activeKey}:${assistStart?.id ?? 0}`} scope=${assistScope} start=${assistStart} hasFile=${Boolean(activeKey) && !activeEncrypted} chatKey=${activeKey && !activeEncrypted && !activeCompare ? activeKey : null} actions=${actions} onClose=${() => (setAssist(false), setAssistStart(null), hostRef.current?.focus())} />`}
           ${gitAssist && view === 'editor' && html`<${GitAssist} key=${gitAssist.id} dir=${gitAssist.dir} start=${gitAssist.start} actions=${actions} onClose=${() => (setGitAssist(null), hostRef.current?.focus())} />`}
           ${filesAssist && !gitAssist && view === 'editor' && html`<${FilesAssist} key=${filesAssist.id} target=${filesAssist.target} start=${filesAssist.start} actions=${actions} onClose=${() => (setFilesAssist(null), hostRef.current?.focus())} />`}
-          ${!assist && !gitAssist && !filesAssist && modelReady && settings.assistBubble && activeKey && !activeCompare && !compare && !textGone && !activeEncrypted && !docShown && !typingJob && html`<${AssistBubble} onOpen=${() => setAssist(true)} />`}
+          ${!assist && !gitAssist && !filesAssist && modelReady && settings.assistBubble && activeKey && !activeCompare && !compare && !textGone && !activeEncrypted && !docShown && !diagramShown && !typingJob && html`<${AssistBubble} onOpen=${() => setAssist(true)} />`}
           ${shownPanes.flatMap((p, i) => [paneHandle(i), paneView(p, i)])}
           ${tabOver && panesOn && store.session.panes.length < MAX_EXTRA &&
           html`<div class="pane-drop-new ${paneDrop === 'new' ? 'on' : ''}" ...${paneDropProps('new')}><${Icon} name="columns" size=${16} /><span>New pane</span></div>`}
@@ -6348,13 +6472,18 @@ export function App() {
           html`<${DocumentView} key=${`${activeKey}:${activeDisk.mtimeMs}:${activeDisk.reloads ?? 0}`} name=${activeDisk.name} kind=${activeDisk.doc} version=${activeDisk.mtimeMs}
             load=${() => window.desktop.disk.readBytes(activeDisk.path)} onText=${(text) => actions.documentText(activeDisk.path, text)}
             onOpenOutside=${() => actions.openOutside(activeDisk.path)} bookmarkKey=${activeDisk.path} readKey=${activeKey} onReader=${(r) => (docReader = r)} />`}
+          ${diagramShown &&
+          html`<${DiagramView} key=${activeKey} name=${activeName} text=${activeText()} readOnly=${Boolean(activeDisk && diskReadOnly(activeDisk))}
+            dark=${resolvedTheme(settings.theme) === 'dark'} lang=${diagramLang(settings.diagramLanguage, navigator.language)}
+            onText=${(xml) => actions.diagramText(activeKey, xml)} onCommand=${actions.diagramCommand} onAsText=${(line) => actions.diagramAsText(activeKey, true, line)}
+            onReady=${(api) => (diagramApi = api && { ...api, key: activeKey })} />`}
           ${!activeKey && html`<${Welcome} actions=${actions} desktop=${diskAvailable()} hasFiles=${store.live().length + docs.length > 0} configured=${isLocal(settings) || isSyncConfigured(settings)} />`}
         </div>
         ${terminalShown && html`<${TerminalPanel} settings=${settings} actions=${actions} onHide=${() => (setTerminalShown(false), focusMain())} />`}
         <${ReadAloudBar} />
         ${editing && activeKey && !textGone && !compare && !activeCompare && hostRef.current
           ? html`<${EditBar} host=${hostRef.current} actions=${actions} save=${activeDisk ? 'Save' : isLocal(settings) ? null : 'Sync'} />`
-          : html`<${StatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown} cursor=${activeKey && !docShown && !activeCompare && !lockShown ? cursor : null} language=${languageName} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
+          : html`<${StatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} cursor=${activeKey && !docShown && !diagramShown && !activeCompare && !lockShown ? cursor : null} language=${languageName} diagram=${diagramShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
           problems=${settings.problems !== false && activeKey ? problems[activeKey] : null} problemsOpen=${panel === 'problems'}
           lsp=${activeKey && settings.languageServers !== false ? lspRef.current?.statusOf(activeKey) : null} lspOpen=${panel === 'servers'}
           git=${activeKey && gitHeads[activeKey] ? { ...gitHeads[activeKey], changes: hostRef.current?.gitChanges(activeKey)?.changes ?? null } : null}

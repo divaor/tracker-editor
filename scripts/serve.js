@@ -16,7 +16,13 @@ const types = {
   '.png': 'image/png',
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml',
+  '.gif': 'image/gif',
 };
+// The diagram editor's frame is sandboxed (an opaque origin): its own files say anyone may read them,
+// as GitHub Pages says for every file.
+const drawioDir = path.join(appDir, 'vendor', 'drawio');
 
 createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
@@ -27,7 +33,8 @@ createServer(async (req, res) => {
   }
   try {
     const body = await readFile(file);
-    res.writeHead(200, { 'Content-Type': types[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    const cors = file.startsWith(drawioDir + path.sep) ? { 'Access-Control-Allow-Origin': '*' } : {};
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache', ...cors });
     res.end(body);
   } catch {
     res.writeHead(404).end('Not found');

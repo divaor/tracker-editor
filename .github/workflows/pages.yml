@@ -7,7 +7,7 @@ name: Deploy web app to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/pages.yml']
+    paths: ['app/**', 'scripts/drawio.mjs', 'vendor-src/drawio/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -27,6 +27,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # The diagram editor (draw.io, about 40 MB, never committed): the pinned tag fetched by
+      # scripts/drawio.mjs into app/vendor/drawio/, its checkout kept between runs.
+      - uses: actions/cache@v5
+        with:
+          path: .cache/drawio
+          key: drawio-${{ hashFiles('scripts/drawio.mjs') }}
+      - run: node scripts/drawio.mjs
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

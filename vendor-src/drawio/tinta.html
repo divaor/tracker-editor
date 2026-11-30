@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!--
+  Tinta's page for the draw.io editor (jgraph/drawio, Apache-2.0), copied into app/vendor/drawio/
+  by scripts/drawio.mjs. The app shows it in a frame sandboxed without allow-same-origin: an
+  opaque origin, so nothing in a diagram can reach the app's storage, settings or window.desktop.
+  This CSP keeps it offline: scripts, styles, fonts and requests only from its own files; pictures
+  also from data: and blob: (never from the network: a diagram cannot call home). No inline
+  scripts, no eval. draw.io's bootstrap.js reads the URL, then js/PreConfig.js (Tinta's) forces
+  embed mode and turns off every service.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>draw.io</title>
+<link rel="stylesheet" type="text/css" href="styles/grapheditor.css">
+<script src="js/bootstrap.js"></script>
+</head>
+<body class="geEditor">
+<div id="geInfo"><div id="geStatus"></div></div>
+<script src="js/main.js"></script>
+</body>
+</html>

@@ -14086,6 +14086,72 @@ html[data-native='android'] body:has(.edit-bar) .toasts {
   inset: 0;
 }
 
+/* A draw.io diagram (ui/diagramView.js): draw.io's editor in a sandboxed frame, in the editor's
+   place as a document is (no z-index either), or in the folders view's preview. */
+.diagram-view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.editor-area > .diagram-view {
+  position: absolute;
+  inset: 0;
+}
+
+.editor-area.panes-split > .diagram-view {
+  right: auto;
+  width: var(--main-pane-w, 50%);
+}
+
+.peek-body > .diagram-view,
+.viewer-body > .diagram-view {
+  flex: 1;
+}
+
+.diagram-frame {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--surface);
+}
+
+.diagram-frame[hidden] {
+  display: none;
+}
+
+.diagram-message {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.diagram-message p {
+  max-width: 52ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* While draw.io loads: over its frame, which draws nothing yet. */
+.diagram-message.waiting {
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  pointer-events: none;
+}
+
 /* Full screen (ui/fullScreen.js; a document or the preview): over the whole window (under
    dialogs, toasts and menus), inside the safe areas. */
 .fills-screen,

@@ -4,7 +4,7 @@
 // the file's language (a pasted note). Pure, so the tests can import it.
 
 // The glyphs ui/fileIcon.js draws; any other mark is letters.
-export const GLYPHS = ['cup', 'angle', 'hash', 'braces', 'tree', 'gear', 'markdown', 'lines', 'log', 'table', 'database', 'terminal', 'box', 'branch', 'lock', 'key', 'image', 'archive', 'music', 'film', 'binary', 'mail', 'file'];
+export const GLYPHS = ['cup', 'angle', 'hash', 'braces', 'tree', 'gear', 'markdown', 'lines', 'log', 'table', 'database', 'terminal', 'box', 'branch', 'lock', 'key', 'image', 'archive', 'music', 'film', 'binary', 'mail', 'diagram', 'file'];
 
 // [label, color, glyph or letters].
 const TYPES = {
@@ -77,6 +77,7 @@ const TYPES = {
   project: ['Project file', 'purple', 'gear'],
   image: ['Picture', 'purple', 'image'],
   svg: ['SVG picture', 'orange', 'image'],
+  drawio: ['draw.io diagram', 'orange', 'diagram'],
   pdf: ['PDF', 'red', 'PDF'],
   word: ['Word document', 'blue', 'W'],
   excel: ['Spreadsheet', 'green', 'X'],
@@ -110,7 +111,7 @@ const EXTENSIONS = {
   sh: 'sh', bash: 'sh', zsh: 'sh', fish: 'sh', ksh: 'sh', command: 'sh', ps1: 'ps1', psm1: 'ps1', psd1: 'ps1', bat: 'bat', cmd: 'bat',
   graphql: 'graphql', gql: 'graphql', tf: 'tf', tfvars: 'tf', hcl: 'tf', proto: 'proto', diff: 'diff', patch: 'diff',
   dockerfile: 'docker', mk: 'make', mak: 'make', cmake: 'make',
-  lock: 'lock', env: 'env', locked: 'locked',
+  lock: 'lock', env: 'env', locked: 'locked', drawio: 'drawio', dio: 'drawio',
   pem: 'key', key: 'key', crt: 'key', cer: 'key', der: 'key', p12: 'key', pfx: 'key', pub: 'key', ppk: 'key', gpg: 'key', asc: 'key', kdbx: 'key', jks: 'key',
   sln: 'project', csproj: 'project', vbproj: 'project', fsproj: 'project', vcxproj: 'project', props: 'project', targets: 'project', xcodeproj: 'project',
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', bmp: 'image', webp: 'image', ico: 'image', tif: 'image', tiff: 'image', heic: 'image', heif: 'image', avif: 'image', psd: 'image', raw: 'image', svg: 'svg',
@@ -157,6 +158,7 @@ export function fileTypeOf(name = '', language = '') {
     (base.startsWith('.env.') || base.endsWith('.env') ? 'env' : null) ??
     (/^(dockerfile|containerfile)\b/.test(base) ? 'docker' : null) ??
     (/^readme\b/.test(base) && !ext ? 'txt' : null) ??
+    (base.endsWith('.drawio.xml') ? 'drawio' : null) ??
     EXTENSIONS[ext] ??
     (!ext || !/^[a-z0-9]{1,8}$/.test(ext) ? LANGUAGES[String(language).toLowerCase()] : null) ??
     (ext ? 'file' : 'txt');

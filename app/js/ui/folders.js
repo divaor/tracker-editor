@@ -24,6 +24,7 @@ import { folderGroupOf } from '../tabViews.js';
 import { extractedMessage, isArchiveName, laterVolume, stemOf, topsToAsk } from '../archives.js';
 import { ArchivePasswordDialog, CompressDialog, ExtractDialog, isKnownArchive } from './archives.js';
 import { childOf, newTextFile } from '../newText.js';
+import { blankDiagram, diagramFileName } from '../drawio.js';
 
 // "Git: branch main, 2 ahead … · 3 changed files" for a folder's branch chip.
 const branchTitle = (g) => {
@@ -737,8 +738,10 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     if (here.length && picks.current === since) select(here);
     if (done) toast(done, undo ? { action: { label: 'Undo', run: undo }, timeout: 8000 } : {});
   };
-  const create = async ({ kind, name, text, in: where = dir }) => {
+  const create = async ({ kind, name, text, diagram = false, in: where = dir }) => {
     setCreating(null);
+    // A draw.io diagram: its name ends in .drawio, its text is an empty diagram (it opens as one).
+    if (diagram) name = diagramFileName(name);
     const since = picks.current;
     try {
       // A file gets the line endings of its place and kind (and its folder's .editorconfig).
@@ -751,10 +754,12 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       if (still) list.current?.focus();
     } catch (err) {
       fail(err);
-      setCreating({ kind, name, text, in: where });
+      setCreating({ kind, name, text, diagram, in: where });
     }
   };
   const startCreating = (kind) => setCreating({ kind, name: kind === 'folder' ? 'New folder' : 'New file.txt', in: workDir() });
+  // New draw.io diagram…: named in its row like a new file (Diagram.drawio, the name picked).
+  const startDiagram = (where = workDir()) => setCreating({ kind: 'file', name: 'Diagram.drawio', text: blankDiagram(), diagram: true, in: where });
   const rename = async (e, name) => {
     setRenaming(null);
     list.current?.focus();
@@ -890,7 +895,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     bridge.paste().catch(fail);
   };
 
-  now.current = { inList, targets, setClip, workDir, pasteInto, isArchive: (e) => isArchive(e) };
+  now.current = { inList, targets, setClip, workDir, pasteInto, startDiagram, isArchive: (e) => isArchive(e) };
 
   // ---- Archives (folders on this computer: 7-Zip in the main process) ----
 
@@ -968,6 +973,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     shownViews += 1;
     const onCommand = (ev) => {
       const items = now.current.targets();
+      if (ev.detail?.id === 'drawio-new') return now.current.startDiagram();
       if (ev.detail?.id === 'compress') {
         if (!items.length || items.some((e) => isRemotePath(e.path))) return toast('Pick files or folders on this device in Folders first, then Compress….');
         return setArchiveDialog({ kind: 'compress', items });
@@ -1216,6 +1222,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     ...mirrorOps([dir], true),
     { label: 'New file', icon: 'filePlus', run: () => startCreating('file') },
     { label: 'New folder (Ctrl+Shift+N)', icon: 'folderPlus', run: () => startCreating('folder') },
+    { label: 'New draw.io diagram…', icon: 'diagram', hint: 'Named here, then edited as a diagram', run: () => startDiagram() },
     { label: 'New locked file…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(workDir()) },
     { label: 'Paste (Ctrl+V)', icon: 'clipboard', run: paste },
     { label: 'Find in this folder… (Ctrl+Shift+F)', icon: 'search', run: () => actions.findInFolder(dir) },
@@ -1262,6 +1269,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       one && !one.dir && ['M', 'R'].includes(gitOn(one.path)) && opensInEditor(one.name) && !isLockedName(one.name) && { label: 'Compare with the last commit (Git)', icon: 'branch', run: () => actions.compareWithHead(one.path) },
       // A text file here: locked with a password (written again encrypted as "<name>.locked"); a folder: a new locked file in it.
       one && !one.dir && !remote && opensInEditor(one.name) && !isLockedName(one.name) && { label: 'Lock with a password…', icon: 'lock', hint: 'Written again encrypted; it asks for the password every time it opens', run: () => actions.lockFile({ path: one.path }) },
+      one?.dir && { label: 'New draw.io diagram in it…', icon: 'diagram', hint: 'Named there, then edited as a diagram', run: () => startDiagram(one.path) },
       one?.dir && { label: 'New locked file in it…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(one.path) },
       toStage.length > 0 && { label: toStage.length === 1 ? 'Stage (Git)' : `Stage ${toStage.length} files (Git)`, icon: 'plus', hint: 'Take into the next commit', run: () => stageFiles(toStage, 'stage') },
       toUnstage.length > 0 && { label: toUnstage.length === 1 ? 'Unstage (Git)' : `Unstage ${toUnstage.length} files (Git)`, icon: 'undo', hint: 'Leave out of the next commit', run: () => stageFiles(toUnstage, 'unstage') },
@@ -1360,6 +1368,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       { label: 'Refresh', icon: 'rotate', run: () => load(s) },
       { label: 'New file here', icon: 'filePlus', run: () => (expandFor(), setCreating({ kind: 'file', name: 'New file.txt', in: s })) },
       { label: 'New folder here', icon: 'folderPlus', run: () => (expandFor(), setCreating({ kind: 'folder', name: 'New folder', in: s })) },
+      { label: 'New draw.io diagram here…', icon: 'diagram', hint: 'Named here, then edited as a diagram', run: () => (expandFor(), startDiagram(s)) },
       { label: 'New locked file here…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(s) },
       { label: 'Paste here', icon: 'clipboard', disabled: !clip, run: () => clip && pasteInto(s, {}) },
       { label: 'Find in this folder…', icon: 'search', run: () => actions.findInFolder(s) },

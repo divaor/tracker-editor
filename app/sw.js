@@ -3,7 +3,10 @@
 // show up immediately when online. GitHub and model requests are never intercepted.
 // Text recognition (vendor/ocr/, about 9 MB), the terminal (vendor/xterm/,
 // desktop only), the formatters (vendor/format/) and pdf.js (vendor/pdf/, about 6 MB) are
-// cached the first time they are used.
+// cached the first time they are used. The diagram editor (vendor/drawio/, about 40 MB, in
+// builds made after scripts/drawio.mjs; files.json lists it) is neither: it runs in a frame
+// sandboxed without allow-same-origin, an opaque origin no service worker controls, so its
+// files come from the server (and the browser's HTTP cache) every time.
 const CACHE = 'editor-v0.55.1';
 const INBOX = 'editor-inbox'; // shared files waiting for the app (see js/inbox.js)
 const ASSETS = [
@@ -262,6 +265,8 @@ const ASSETS = [
   'js/docs/rtf.js',
   'js/docs/xlsx.js',
   'js/ui/documentView.js',
+  'js/drawio.js',
+  'js/ui/diagramView.js',
 ];
 
 self.addEventListener('install', (event) => {
