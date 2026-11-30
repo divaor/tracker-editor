@@ -8,6 +8,7 @@ import { Icon } from './icons.js';
 import { DocumentView } from './documentView.js';
 import { ArchivePeek, markArchive } from './archives.js';
 import { PreviewBody } from './preview.js';
+import { Zoomable } from './zoomable.js';
 
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', ico: 'image/x-icon', avif: 'image/avif' };
 const extOf = (name) => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
@@ -94,8 +95,10 @@ export function FilePeek({ entry, big = false, onOpen, onOpenOutside, onExtract 
   }
   if (!peek) return html`<div class="peek-empty muted small">Loading ${entry.name}…</div>`;
   if (peek.kind === 'image') {
+    // It zooms (ui/zoomable.js); in the viewer it takes the focus, so + − 0 1 reach it.
     return html`<div class="peek-image">
-      <img src=${peek.url} alt=${entry.name} onLoad=${(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} />
+      <${Zoomable} key=${entry.path} src=${peek.url} alt=${entry.name} kind="raster" compact=${!big} autoFocus=${big}
+        onSize=${(s) => setSize(`${s.width} × ${s.height}`)} />
       ${!big && html`<${Facts} entry=${entry} extra=${size} />`}
     </div>`;
   }
@@ -107,7 +110,7 @@ export function FilePeek({ entry, big = false, onOpen, onOpenOutside, onExtract 
   }
   const kind = previewKind(entry.name);
   return html`<div class="peek-text-wrap ${kind ? `peek-${kind}` : ''}">
-    ${kind ? html`<${PreviewBody} kind=${kind} text=${peek.text} name=${entry.name} />` : html`<pre class="peek-text">${peek.text}</pre>`}
+    ${kind ? html`<${PreviewBody} key=${entry.path} kind=${kind} text=${peek.text} name=${entry.name} compact=${!big} autoFocus=${big} />` : html`<pre class="peek-text">${peek.text}</pre>`}
     ${peek.more && html`<p class="muted small peek-more">The start of the file. <button type="button" class="btn link" onClick=${() => onOpen(entry)}>Open it</button> for all of it.</p>`}
   </div>`;
 }
@@ -152,7 +155,8 @@ export function FileViewer({ entries, path, onPath, onOpen, onOpenOutside, onRea
   // A layout effect: keys pressed right after Space already reach it.
   useLayoutEffect(() => {
     const onKey = (e) => {
-      if (e.target.closest?.('input, textarea')) return;
+      // Not while a picture shows over it (a Markdown file's, ui/zoomable.js showPicture).
+      if (e.target.closest?.('input, textarea, .picture-viewer')) return;
       const keys = { ArrowLeft: () => go(-1), ArrowUp: () => go(-1), ArrowRight: () => go(1), ArrowDown: () => go(1), Escape: onClose, ' ': onClose, Enter: () => entry && onOpen(entry) };
       const run = keys[e.key];
       if (!run || e.ctrlKey || e.metaKey || e.altKey) return;

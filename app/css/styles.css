@@ -1307,6 +1307,15 @@ button.project-chip:hover {
   border-radius: var(--radius-sm);
 }
 
+/* A picture in the preview shows large on a click (ui/zoomable.js showPicture); a link's opens the link. */
+.markdown.preview-body img {
+  cursor: zoom-in;
+}
+
+.markdown.preview-body a img {
+  cursor: pointer;
+}
+
 .markdown hr {
   border: 0;
   border-top: 1px solid var(--border);
@@ -2619,26 +2628,19 @@ button.folder-col:hover {
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   min-height: 0;
-  padding: 10px;
-  background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px;
-}
-
-.peek-image img {
-  min-height: 0;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
 }
 
 .peek-image .peek-facts {
   flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--surface);
+  padding: 3px 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* An SVG in the preview zooms as a picture does (it is read as text, PreviewBody draws it). */
+.peek-text-wrap.peek-svg {
+  display: flex;
+  flex-direction: column;
 }
 
 .peek-text-wrap {
@@ -4907,16 +4909,208 @@ body:is(.resizing-x, .resizing-y) iframe {
 }
 
 .preview-image {
-  display: grid;
-  place-items: center;
-  min-height: 100%;
-  padding: 24px;
-  background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 20px 20px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.preview-image img {
-  max-width: 100%;
-  max-height: 80vh;
+/* An SVG's preview fills the pane: the picture scrolls inside it (ui/zoomable.js), not the pane. */
+.preview-pane.preview-svg .preview-scroll {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Pictures that zoom (ui/zoomable.js, zoomView.js): laid out at their size × the scale in a
+   scroller (sharp SVGs), on a checkerboard that scrolls with them; the toolbar floats at the
+   bottom right, shown on hover and focus (always on touch screens). */
+.zoomable {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.zoom-view {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  background: repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 20px 20px local;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.zoomable.compact .zoom-view {
+  background-size: 16px 16px;
+}
+
+.zoomable.fitted .zoom-view {
+  overflow: hidden;
+}
+
+.zoomable.pannable .zoom-view {
+  cursor: grab;
+}
+
+.zoomable.panning .zoom-view {
+  cursor: grabbing;
+}
+
+.zoom-view:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.zoom-stage {
+  flex: none;
+  margin: auto;
+}
+
+.zoom-stage img {
+  display: block;
+  max-width: none;
+  max-height: none;
+}
+
+.zoom-stage img.pixelated {
+  image-rendering: pixelated;
+}
+
+.zoom-empty {
+  margin: auto;
+  padding: 16px;
+}
+
+.zoom-note {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  box-shadow: var(--shadow-sm);
+}
+
+.zoom-bar {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.zoomable:hover .zoom-bar,
+.zoomable:focus-within .zoom-bar,
+:root[data-native='android'] .zoom-bar {
+  opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .zoom-bar {
+    opacity: 1;
+  }
+}
+
+.zoom-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.zoom-btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.zoom-btn:disabled {
+  opacity: 0.4;
+}
+
+.zoom-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.zoom-value,
+.zoom-word {
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.zoom-value {
+  min-width: 70px;
+}
+
+.zoom-value.on,
+.zoom-word[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.zoomable.compact .zoom-bar {
+  right: 6px;
+  bottom: 6px;
+  padding: 1px;
+}
+
+.zoomable.compact .zoom-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  font-size: 15px;
+}
+
+.zoomable.compact .zoom-value,
+.zoomable.compact .zoom-word {
+  font-size: 11px;
+}
+
+.zoomable.compact .zoom-value {
+  min-width: 62px;
+}
+
+/* Fingers need bigger targets. */
+@media (pointer: coarse) {
+  .zoom-btn {
+    min-width: 36px;
+    height: 36px;
+  }
+
+  .zoomable.compact .zoom-btn {
+    min-width: 32px;
+    height: 32px;
+  }
 }
 
 .preview-problem {
