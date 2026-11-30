@@ -204,6 +204,8 @@ const ASSETS = [
   'js/ui/usages.js',
   'js/ui/panels.js',
   'js/ui/preview.js',
+  'js/ui/zoomable.js',
+  'js/zoomView.js',
   'js/ui/readAloud.js',
   'js/ui/settingsView.js',
   'js/ui/tintaCommand.js',

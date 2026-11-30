@@ -8,6 +8,8 @@ import { useFullScreen } from './fullScreen.js';
 import { pageSource, readAlong } from './readAlong.js';
 import { ReadAloudBar, useReader } from './readAloud.js';
 import { Icon } from './icons.js';
+import { Zoomable, showPicture } from './zoomable.js';
+import { svgSize } from '../zoomView.js';
 
 const MAX_CHILDREN = 200; // children shown at first in a tree node; "Show more" adds more
 const MAX_ROWS = 2000;
@@ -29,10 +31,16 @@ function Problem({ message, line, column, onGoTo }) {
   </div>`;
 }
 
-/** Rendered Markdown. Ticking a box edits the text. */
+/** Rendered Markdown. Ticking a box edits the text; a picture (not a link's) shows large, zooming. */
 function MarkdownPreview({ text, onToggle }) {
   const [shown, setShown] = useSettled(text);
   const onClick = (e) => {
+    const pic = e.target.closest?.('img');
+    if (pic && !pic.closest('a') && pic.naturalWidth > 0) {
+      e.preventDefault();
+      showPicture({ src: pic.currentSrc || pic.src, alt: pic.alt });
+      return;
+    }
     const box = e.target.closest?.('input.md-check');
     if (!box) return;
     e.preventDefault();
@@ -110,9 +118,15 @@ function ServedPage({ text, name, serve, onBrowser }) {
   </div>`;
 }
 
-function SvgPreview({ text, name }) {
+/**
+ * The SVG as a picture that zooms (ui/zoomable.js): its size from its text (one with only a
+ * viewBox has none an <img> knows), drawn sharp at every zoom; zoom and place stay as it is typed.
+ */
+function SvgPreview({ text, name, compact, autoFocus }) {
   const [shown] = useSettled(text);
-  return html`<div class="preview-image"><img alt=${name} src=${`data:image/svg+xml;charset=utf-8,${encodeURIComponent(shown)}`} /></div>`;
+  const src = useMemo(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shown)}`, [shown]);
+  const size = useMemo(() => svgSize(shown), [shown]);
+  return html`<div class="preview-image"><${Zoomable} src=${src} alt=${name} size=${size} kind="vector" compact=${compact} autoFocus=${autoFocus} /></div>`;
 }
 
 // ---- Trees (JSON, XML) ---------------------------------------------------------------
@@ -233,12 +247,13 @@ function TablePreview({ text, delimiter }) {
 /**
  * The reading view of a file, without the pane around it (the folders view shows it too, read-only).
  * kind comes from previewKind(); onToggle(text) edits the text (Markdown checklists);
- * onGoTo(line, column) shows a place in the text.
+ * onGoTo(line, column) shows a place in the text. An SVG zooms: `compact` for a small pane
+ * (Folders' preview), `autoFocus` so its keys work at once (the Space viewer).
  */
-export function PreviewBody({ kind, text = '', name, onToggle, onGoTo, run, onBrowser }) {
+export function PreviewBody({ kind, text = '', name, onToggle, onGoTo, run, onBrowser, compact = false, autoFocus = false }) {
   if (kind === 'markdown') return html`<${MarkdownPreview} text=${text} onToggle=${onToggle} />`;
   if (kind === 'html') return html`<${HtmlPreview} text=${text} name=${name} run=${run} onBrowser=${onBrowser} />`;
-  if (kind === 'svg') return html`<${SvgPreview} text=${text} name=${name} />`;
+  if (kind === 'svg') return html`<${SvgPreview} text=${text} name=${name} compact=${compact} autoFocus=${autoFocus} />`;
   if (kind === 'json') return html`<${JsonPreview} text=${text} onGoTo=${onGoTo} />`;
   if (kind === 'xml') return html`<${XmlPreview} text=${text} />`;
   if (kind === 'csv' || kind === 'tsv') return html`<${TablePreview} text=${text} delimiter=${kind === 'tsv' ? '\t' : ','} />`;
