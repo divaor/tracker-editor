@@ -8,11 +8,12 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const te = require('../electron/tintaEdit.cjs');
 const cli = require('../electron/cliCommand.cjs');
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = (name) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), name)));
 
 test('targets: this computer and servers by uname, each with a name and a download name', () => {
@@ -57,12 +58,12 @@ test('builds: found under resources or out/, with their version', () => {
 });
 
 test('the source: a Go module stamped with the version, built by scripts/tinta-edit.mjs into out/ (ignored)', () => {
-  assert.match(fs.readFileSync(path.join(root, 'tinta-edit', 'go.mod'), 'utf8'), /^module tinta-edit$/m);
+  assert.match(fs.readFileSync(path.join(root, 'tinta-edit', 'go.mod'), 'utf8'), /^module tinta-edit\r?$/m);
   assert.match(fs.readFileSync(path.join(root, 'tinta-edit', 'main.go'), 'utf8'), /var version = "dev"/);
   const script = fs.readFileSync(path.join(root, 'scripts', 'tinta-edit.mjs'), 'utf8');
   assert.match(script, /-X main\.version=\$\{version\}/);
   assert.match(script, /CGO_ENABLED: '0'/);
-  assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^out\/$/m);
+  assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^out\/\r?$/m);
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.build.extraResources.find((r) => r.to === 'tinta-edit')?.from, 'out/tinta-edit');
   assert.ok(!pkg.build.files.some((f) => f.startsWith('tinta-edit')), 'the Go source stays out of the app');
