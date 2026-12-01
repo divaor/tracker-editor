@@ -15,7 +15,18 @@ const USES = [
   ['tinta new.md', 'a new file, made when you save it'],
   ['tinta .', 'the folder in Folders'],
   ['tinta -w file', 'waits until you close it (git commit, crontab -e)'],
+  ['tinta -t file', 'edits it right there in the terminal, with tinta-edit'],
 ];
+
+/** tinta-edit on the server, in words: { tone, text } (null when there is nothing to say). */
+function editorWords(e, name) {
+  if (!e) return null;
+  if (!e.target) return { tone: '', text: `tinta-edit (the editor for the terminal) has no build for ${name}'s system${e.machine ? ` (${e.machine})` : ''}.` };
+  if (!e.available && !e.version) return { tone: '', text: 'This Tinta has no tinta-edit to put there (the Android app, or a build without it).' };
+  if (!e.version) return { tone: 'warn', text: 'tinta-edit, the editor for the terminal, is not there yet: Update it puts it there.' };
+  if (!e.current) return { tone: 'warn', text: `tinta-edit ${e.version} is there; this Tinta has a newer one.` };
+  return { tone: 'ok', text: `tinta-edit ${e.version} is there too: tinta -t file edits right in the terminal, and so does tinta file whenever Tinta is not connected.` };
+}
 
 function Line({ text, onType }) {
   return html`<div class="stinta-line"><code>${text}</code>
@@ -79,11 +90,13 @@ export function ServerTintaDialog({ id: given, actions, onClose }) {
   };
 
   const windows = status?.windows;
+  const editor = status?.installed ? editorWords(status.editor, name) : null;
+  const stale = Boolean(status?.outdated || (status?.editor?.available && !status.editor.current));
   const now = done?.now ?? (status?.installed && !status.onPath && windows ? { powershell: '$env:Path += ";$HOME\\.tinta\\bin"', cmd: 'set "PATH=%PATH%;%USERPROFILE%\\.tinta\\bin"' } : null);
   return html`<${Modal} title=${name ? `The tinta command on ${name}` : 'The tinta command on a server'} onClose=${onClose} className="server-tinta-dialog"
     footer=${html`<span class="spacer" /><button type="button" class="btn" onClick=${onClose}>Close</button>
       ${status && !status.error && !status.installed && html`<button type="button" class="btn primary" disabled=${Boolean(busy)} onClick=${() => run('install')}>${busy === 'install' ? 'Setting it up…' : 'Set it up there'}</button>`}`}>
-    <p class="small">Typed in a terminal on an SSH server, <code>tinta notes.txt</code> opens the server’s file here, in a tab saved over the same connection: no editor to learn there, and nothing to install but a small script.</p>
+    <p class="small">Typed in a terminal on an SSH server, <code>tinta notes.txt</code> opens the server’s file here, in a tab saved over the same connection: no editor to learn there. When Tinta is not connected, <code>tinta-edit</code> edits it right in the terminal there.</p>
     ${!id &&
     (sshServers.length
       ? html`<p class="small">Which server?</p><div class="stinta-servers">${sshServers.map((c) => html`<button type="button" class="btn sm" onClick=${() => setId(c.id)}><${Icon} name="server" size=${14} />${connLabel(c)}</button>`)}</div>`
@@ -95,11 +108,14 @@ export function ServerTintaDialog({ id: given, actions, onClose }) {
       ${!status.installed &&
       html`<p class="small">Setting it up writes <code>${windows ? '%USERPROFILE%\\.tinta' : '~/.tinta'}</code> on ${name} (${windows ? 'tinta.cmd and a PowerShell script' : 'a small sh script'}, and a folder its requests go through) and puts its <code>bin</code> folder on your PATH there:
         ${windows ? ' your user Path, in the registry.' : ' a link in ~/.local/bin when your PATH has that folder, else a line in your shell’s start file (~/.bashrc, ~/.profile, ~/.zshenv…).'}
+        ${status.editor?.available ? html` It brings <code>tinta-edit</code> too (about 3 MB), Tinta’s editor for the terminal: when Tinta is not connected, <code>tinta file</code> edits it right there.` : ''}
         <strong>Remove</strong> takes all of it off again.</p>`}
       ${status.installed &&
       html`<p class="notice small ${status.onPath ? 'ok' : 'warn'}" role="status"><${Icon} name=${status.onPath ? 'check' : 'alert'} size=${15} /><span>
         ${status.onPath ? `Set up on ${name}: new terminals there have it.` : status.other ? `Set up on ${name}, but a new terminal there finds another tinta first (${status.found}).` : `Set up on ${name}, but a new terminal there does not find it yet.`}
         ${status.outdated ? ' This Tinta has a newer one.' : ''}</span></p>
+      ${editor && html`<p class="notice small ${editor.tone}" role="status"><${Icon} name=${editor.tone === 'warn' ? 'alert' : 'terminal'} size=${15} /><span>${editor.text}</span></p>`}
+      ${done?.editorProblem && html`<p class="notice small warn" role="status"><${Icon} name="alert" size=${15} /><span>${done.editorProblem}</span></p>`}
       ${done && html`<p class="muted small">${changedWords(done)}</p>`}
       ${now &&
       html`<p class="small">${done?.how === 'path-added' || windows ? 'New connections to it have it. In a terminal there that is open already:' : 'New terminals there have it. In a terminal there that is open already, run:'}</p>
@@ -112,8 +128,8 @@ export function ServerTintaDialog({ id: given, actions, onClose }) {
       ${status.problem && html`<p class="notice error small" role="alert"><${Icon} name="alert" size=${14} /><span>${status.problem}</span></p>`}
       ${status.installed &&
       html`<div class="card-actions">
-        ${status.outdated && html`<button type="button" class="btn sm primary" disabled=${Boolean(busy)} onClick=${() => run('install')}>${busy === 'install' ? 'Updating…' : 'Update it'}</button>`}
-        ${!status.onPath && !status.outdated && html`<button type="button" class="btn sm" disabled=${Boolean(busy)} onClick=${() => run('install')}>${busy === 'install' ? 'Setting it up…' : 'Set it up again'}</button>`}
+        ${stale && html`<button type="button" class="btn sm primary" disabled=${Boolean(busy)} onClick=${() => run('install')}>${busy === 'install' ? 'Updating…' : 'Update it'}</button>`}
+        ${!status.onPath && !stale && html`<button type="button" class="btn sm" disabled=${Boolean(busy)} onClick=${() => run('install')}>${busy === 'install' ? 'Setting it up…' : 'Set it up again'}</button>`}
         ${sure
           ? html`<button type="button" class="btn sm danger" disabled=${Boolean(busy)} onClick=${() => run('remove')}>${busy === 'remove' ? 'Removing…' : `Remove it from ${name}`}</button>
             <button type="button" class="btn sm ghost" onClick=${() => setSure(false)}>Keep it</button>`

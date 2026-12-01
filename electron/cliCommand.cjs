@@ -20,6 +20,7 @@ const { execFile } = require('node:child_process');
 
 const CLI_FLAG = '--tinta-cli';
 const NAME = 'tinta';
+const EDITOR_NAME = 'tinta-edit'; // the editor for the terminal, copied beside the scripts (tintaEdit.cjs)
 // In every script written here: how ours are told from someone else's `tinta`.
 const MARK = 'Tinta command';
 const REMOVE_SCRIPT = 'remove-from-path.ps1';
@@ -278,7 +279,7 @@ function cliStatus(f) {
   const win = f.platform === 'win32';
   const home = f.home || '';
   const tilde = (p) => (!win && home && (p === home || p.startsWith(`${home}/`)) ? `~${p.slice(home.length)}` : p);
-  const out = (state, tone, text, install, remove) => ({ state, tone, text: f.problem ? `${text} (${f.problem})` : text, install, remove });
+  const out = (state, tone, text, install, remove) => ({ state, tone, text: f.problem ? `${text} (${f.problem})` : text, install, remove, ...(state === 'on' && f.editor ? { editor: editorWords(f.editor, tilde) } : {}) });
   const link = f.link ?? {};
   const placed = win ? Boolean(f.inUserPath) : link.state === 'ours';
   if (f.script === 'missing') {
@@ -302,6 +303,16 @@ function cliStatus(f) {
     return out('on', 'warn', `Installed as ${tilde(link.file)}, but that folder is not on your PATH yet: ${fix}.`, null, true);
   }
   return out('on', 'ok', `Installed as ${tilde(link.file)}.`, null, true);
+}
+
+/** tinta-edit beside the command, in words (shown under the command's state). */
+function editorWords(e, tilde = (p) => p) {
+  if (!e.bundled) return { tone: '', text: 'tinta-edit (the editor for the terminal) is not in this build of Tinta.' };
+  if (e.copy === 'missing') return { tone: 'warn', text: 'tinta-edit is not there yet: Install again puts it in.' };
+  if (e.copy === 'other') return { tone: 'warn', text: `tinta-edit is from another version of Tinta${e.problem ? ` (${e.problem})` : ''}: Install again updates it.` };
+  if (e.link === 'taken') return { tone: 'warn', text: `There is another tinta-edit at ${tilde(e.linkFile)}, so terminals run that one; Tinta's is in ${tilde(e.file)}.` };
+  if (e.link === 'missing') return { tone: 'warn', text: 'tinta-edit is there, but not on your PATH: Install again links it.' };
+  return { tone: 'ok', text: 'tinta-edit file edits it right in the terminal.' };
 }
 
 // ---- Doing it ----
@@ -333,10 +344,27 @@ const runFile = (file, args, opts = {}) =>
  * shellPath). `run` (execFile's stand-in: powershell.exe, osascript), `fsys` and `systemDir` are the
  * tests'. install({ scriptOnly }), remove(), facts(), status().
  */
-function createCliCommand({ platform = process.platform, binDir, home = os.homedir(), env = process.env, launch, applied = () => '', loginPath = async () => '', run = runFile, fsys = fs, systemDir = SYSTEM_DIR } = {}) {
+function createCliCommand({ platform = process.platform, binDir, home = os.homedir(), env = process.env, launch, applied = () => '', loginPath = async () => '', run = runFile, fsys = fs, systemDir = SYSTEM_DIR, editor = null } = {}) {
   if (!PLATFORMS.includes(platform)) return null;
   const files = () => scriptFiles(platform, launch, { env });
   const target = path.join(binDir, NAME);
+  // tinta-edit: the build this Tinta carries (`editor`), copied beside the scripts.
+  const editorFile = path.join(binDir, platform === 'win32' ? `${EDITOR_NAME}.exe` : EDITOR_NAME);
+  const editorBytes = () => {
+    try {
+      return editor ? fsys.readFileSync(editor) : null;
+    } catch {
+      return null;
+    }
+  };
+  const bytesOf = (p) => {
+    try {
+      return fsys.readFileSync(p);
+    } catch {
+      return null;
+    }
+  };
+  let editorProblem = '';
   const localDir = path.join(home, '.local', 'bin');
   const linkDirs = platform === 'darwin' ? [localDir, systemDir] : [localDir];
   const read = (p) => {
@@ -364,7 +392,29 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
       fsys.renameSync(part, file);
       if (f.mode) fsys.chmodSync(file, f.mode);
     }
+    copyEditor();
   }
+  // Its bytes written anew (not copied: no quarantine or other attributes come along). One that is
+  // running (Windows keeps it locked) stays as it was: said in the status, updated next time.
+  function copyEditor() {
+    editorProblem = '';
+    const bytes = editorBytes();
+    if (!bytes) return;
+    if (bytesOf(editorFile)?.equals(bytes)) return;
+    const part = `${editorFile}.part-${process.pid}`;
+    try {
+      fsys.writeFileSync(part, bytes, { mode: 0o755 });
+      fsys.renameSync(part, editorFile);
+      fsys.chmodSync(editorFile, 0o755);
+    } catch (err) {
+      fsys.rmSync(part, { force: true });
+      editorProblem = /EBUSY|EPERM|EACCES/.test(err.code ?? '') ? 'it is running, so it was left as it was' : err.message;
+    }
+  }
+  const editorCurrent = () => {
+    const bytes = editorBytes();
+    return !bytes || Boolean(bytesOf(editorFile)?.equals(bytes));
+  };
 
   // Windows: the user's Path, read raw; changed only while it still holds what was read.
   async function userPath() {
@@ -383,7 +433,7 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
 
   // macOS and Linux: a `tinta` is ours when it links to our script or is a script of ours;
   // `dead` (a link to nothing) may be replaced; anything else is someone else's.
-  function linkState(file) {
+  function linkState(file, to = target) {
     let st;
     try {
       st = fsys.lstatSync(file);
@@ -391,20 +441,21 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
       return 'missing';
     }
     if (st.isSymbolicLink()) {
-      let to = '';
+      let dest = '';
       try {
-        to = path.resolve(path.dirname(file), fsys.readlinkSync(file));
+        dest = path.resolve(path.dirname(file), fsys.readlinkSync(file));
       } catch {
         // unreadable: as someone else's
       }
-      if (to === target) return 'ours';
+      if (dest === to) return 'ours';
       if (!fsys.existsSync(file)) return 'dead';
     }
+    if (to !== target) return 'taken'; // a tinta-edit that is not a link to ours: someone else's
     return (read(file) ?? '').includes(MARK) ? 'ours' : 'taken';
   }
-  const linkedHere = (file) => {
+  const linkedHere = (file, to = target) => {
     try {
-      return path.resolve(path.dirname(file), fsys.readlinkSync(file)) === target;
+      return path.resolve(path.dirname(file), fsys.readlinkSync(file)) === to;
     } catch {
       return false;
     }
@@ -424,23 +475,52 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
       throw new Error(/-128|cancel/i.test(err.message) ? 'No password was given, so nothing changed.' : err.message);
     }
   }
+  // tinta-edit's link goes beside tinta's, unless another tinta-edit is there.
+  const editorLinkWanted = (dir) => fsys.existsSync(editorFile) && ['missing', 'dead'].includes(linkState(path.join(dir, EDITOR_NAME), editorFile));
   async function placeLink() {
     const own = ownLink();
-    if (own && linkedHere(own.file)) return;
+    if (own && linkedHere(own.file) && !editorLinkWanted(own.dir)) return;
     const place = own ? { dir: own.dir, admin: !writable(own.dir) } : await placeFor();
     const file = path.join(place.dir, NAME);
-    if (linkState(file) === 'taken') throw new Error(`There is another tinta at ${file}, so Tinta leaves it alone. Remove it, then install again.`);
-    if (place.admin) return asAdmin(`mkdir -p ${shq(place.dir)} && ln -sfn ${shq(target)} ${shq(file)}`, `Tinta wants to add the tinta command to ${place.dir}.`);
+    const edit = path.join(place.dir, EDITOR_NAME);
+    const needTinta = !(own && linkedHere(own.file));
+    const needEdit = editorLinkWanted(place.dir);
+    if (needTinta && linkState(file) === 'taken') throw new Error(`There is another tinta at ${file}, so Tinta leaves it alone. Remove it, then install again.`);
+    if (place.admin) {
+      const steps = [`mkdir -p ${shq(place.dir)}`, ...(needTinta ? [`ln -sfn ${shq(target)} ${shq(file)}`] : []), ...(needEdit ? [`ln -sfn ${shq(editorFile)} ${shq(edit)}`] : [])];
+      return asAdmin(steps.join(' && '), `Tinta wants to add the tinta command to ${place.dir}.`);
+    }
     fsys.mkdirSync(place.dir, { recursive: true });
-    fsys.rmSync(file, { force: true });
-    fsys.symlinkSync(target, file);
+    if (needTinta) {
+      fsys.rmSync(file, { force: true });
+      fsys.symlinkSync(target, file);
+    }
+    if (needEdit) {
+      fsys.rmSync(edit, { force: true });
+      fsys.symlinkSync(editorFile, edit);
+    }
+  }
+  // At start, after an update: tinta-edit linked beside an existing tinta link, where no password is needed.
+  function linkEditorQuietly() {
+    const own = ownLink();
+    if (!own || !writable(own.dir) || !editorLinkWanted(own.dir)) return;
+    try {
+      const edit = path.join(own.dir, EDITOR_NAME);
+      fsys.rmSync(edit, { force: true });
+      fsys.symlinkSync(editorFile, edit);
+    } catch {
+      // Settings offers Install again
+    }
   }
 
   const tool = {
     /** Writes the scripts and puts them on the PATH (`scriptOnly`: the scripts alone, when Tinta moved). */
     async install({ scriptOnly = false } = {}) {
       writeScripts();
-      if (scriptOnly) return;
+      if (scriptOnly) {
+        if (platform !== 'win32') linkEditorQuietly();
+        return;
+      }
       if (platform === 'win32') await changeUserPath((value) => withPathEntry(value, binDir, env));
       else await placeLink();
     },
@@ -449,13 +529,14 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
       if (platform === 'win32') await changeUserPath((value) => withoutPathEntry(value, binDir, env));
       else {
         for (const dir of linkDirs) {
-          const file = path.join(dir, NAME);
-          if (linkState(file) !== 'ours') continue;
-          if (writable(dir)) fsys.rmSync(file, { force: true });
-          else await asAdmin(`rm -f ${shq(file)}`, `Tinta wants to remove the tinta command from ${dir}.`);
+          const ours = [path.join(dir, NAME), path.join(dir, EDITOR_NAME)].filter((file, i) => linkState(file, i ? editorFile : target) === 'ours');
+          if (!ours.length) continue;
+          if (writable(dir)) for (const file of ours) fsys.rmSync(file, { force: true });
+          else await asAdmin(`rm -f ${ours.map(shq).join(' ')}`, `Tinta wants to remove the tinta command from ${dir}.`);
         }
       }
       for (const f of files()) fsys.rmSync(path.join(binDir, f.name), { force: true });
+      fsys.rmSync(editorFile, { force: true });
       try {
         fsys.rmdirSync(binDir);
       } catch {
@@ -463,7 +544,7 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
       }
     },
     /** Whether the scripts are there as this version writes them for this program. */
-    scriptsCurrent: () => files().every((f) => read(path.join(binDir, f.name)) === f.text),
+    scriptsCurrent: () => files().every((f) => read(path.join(binDir, f.name)) === f.text) && editorCurrent(),
     /** What is there now, for cliStatus. */
     async facts() {
       const expected = files();
@@ -478,6 +559,8 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
         appliedThere: Boolean(wrote) && fsys.existsSync(wrote),
         script: texts[0] == null ? 'missing' : expected.every((f, i) => texts[i] === f.text) ? 'current' : 'other',
       };
+      const bundled = Boolean(editorBytes());
+      out.editor = { bundled, file: editorFile, copy: !fsys.existsSync(editorFile) ? 'missing' : editorCurrent() ? 'current' : 'other', ...(editorProblem ? { problem: editorProblem } : {}) };
       if (platform === 'win32') {
         try {
           out.inUserPath = pathHas((await userPath()).value, binDir, { platform, env });
@@ -492,6 +575,8 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
       const file = path.join(place.dir, NAME);
       const state = own ? 'ours' : linkState(file);
       out.link = { dir: place.dir, file, state: state === 'dead' ? 'missing' : state };
+      const editLink = linkState(path.join(place.dir, EDITOR_NAME), editorFile);
+      Object.assign(out.editor, { linkFile: path.join(place.dir, EDITOR_NAME), link: editLink === 'dead' ? 'missing' : editLink });
       out.admin = !own && Boolean(place.admin);
       out.onPath = pathHas((await loginPath().catch(() => '')) || envGet(env, 'PATH') || '', place.dir, { platform, home });
       return out;
@@ -504,7 +589,7 @@ function createCliCommand({ platform = process.platform, binDir, home = os.homed
 }
 
 module.exports = {
-  CLI_FLAG, MARK, NAME, REMOVE_SCRIPT, SYSTEM_DIR, PLATFORMS,
+  CLI_FLAG, MARK, NAME, EDITOR_NAME, REMOVE_SCRIPT, SYSTEM_DIR, PLATFORMS, editorWords,
   launchOf, cmdPath, cmdScript, bashScriptForWindows, linuxScript, macScript, bundleOf, scriptFiles, REMOVE_PS,
   entryKey, pathHas, withPathEntry, withoutPathEntry, regKind, withBinOnPath,
   READ_PATH_PS, WRITE_PATH_PS, psArgs, parseUserPath, readableError, adminScript, cliStatus, createCliCommand,

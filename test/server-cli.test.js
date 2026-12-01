@@ -188,6 +188,69 @@ for (const [cmd, shell] of shells) {
   });
 }
 
+/** A stand-in tinta-edit in ~/.tinta/bin: it writes the arguments it got, one per line. */
+function fakeEditor(home) {
+  const bin = path.join(home, '.tinta', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const got = path.join(home, 'editor-got');
+  fs.writeFileSync(path.join(bin, 'tinta-edit'), `#!/bin/sh\nfor a do printf '%s\\n' "$a"; done > '${got}'\necho edited-here\n`, { mode: 0o755 });
+  return () => (fs.existsSync(got) ? fs.readFileSync(got, 'utf8').split('\n').filter(Boolean) : null);
+}
+
+for (const [cmd, shell] of shells) {
+  test(`the command under ${cmd} with tinta-edit there: -t edits here; Tinta not watching: edits here at once; watching but silent: after a while`, async () => {
+    const home = tmp('tinta-home-');
+    const got = fakeEditor(home);
+    let r = await runTinta(shell, home, home, ['-t', 'a.txt:3', '--', '-odd.txt']).done;
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out, 'edited-here\n');
+    assert.deepEqual(got(), ['--', 'a.txt:3', '-odd.txt'], 'the names as typed, after --');
+
+    // No .watching: Tinta is not there, so no request is made.
+    let started = Date.now();
+    r = await runTinta(shell, home, home, ['b.txt']).done;
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(got(), ['--', 'b.txt']);
+    assert.ok(Date.now() - started < 1500, 'at once');
+    assert.ok(!fs.existsSync(path.join(home, '.tinta', 'requests')) || fs.readdirSync(path.join(home, '.tinta', 'requests')).length === 0, 'no request made');
+
+    // Tinta was watching (a fresh .watching) and answers: Tinta opens it, not the editor.
+    const dir = path.join(home, '.tinta', 'requests');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.watching'), '');
+    const t = standIn(home);
+    r = await runTinta(shell, home, home, ['c.txt']).done;
+    t.stop();
+    assert.equal(r.code, 0, r.err);
+    assert.equal(t.requests[0].req.args[0], 'c.txt');
+    assert.deepEqual(got(), ['--', 'b.txt'], 'the editor not run');
+
+    // Watching, but nobody takes it: withdrawn, then edited here.
+    started = Date.now();
+    r = await runTinta(shell, home, home, ['d.txt']).done;
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /Tinta did not answer, so tinta-edit edits it here/);
+    assert.deepEqual(got(), ['--', 'd.txt']);
+    assert.ok(Date.now() - started >= 900, 'it waited first (whole seconds: date +%s)');
+    assert.deepEqual(fs.readdirSync(dir), ['.watching'], 'the request withdrawn');
+
+    // An old .watching (Tinta gone for minutes): edits here at once.
+    const old = new Date(Date.now() - 10 * 60 * 1000);
+    fs.utimesSync(path.join(dir, '.watching'), old, old);
+    started = Date.now();
+    r = await runTinta(shell, home, home, ['e.txt']).done;
+    assert.deepEqual(got(), ['--', 'e.txt']);
+    assert.ok(Date.now() - started < 1500);
+  });
+}
+
+test('-t without tinta-edit says how to get it', { skip: !have('sh') && 'needs sh' }, async () => {
+  const home = tmp('tinta-home-');
+  const r = await runTinta('sh', home, home, ['-t', 'x.txt']).done;
+  assert.equal(r.code, 1);
+  assert.match(r.err, /tinta-edit is not on this server/);
+});
+
 // ---- Setting it up and taking it off, with each login shell ----
 
 const loginShells = [['bash', '/bin/bash'], ['zsh', '/usr/bin/zsh'], ['fish', '/usr/bin/fish'], ['sh', '/bin/sh']].filter(([cmd, file]) => have(cmd) && fs.existsSync(file));
@@ -251,7 +314,7 @@ test('set up where ~/.local/bin is on the login PATH already: a wrapper there, n
 
 const sshSkip = !(posixHost && have('bash') && fs.existsSync('/usr/lib/openssh/sftp-server')) && 'needs bash and OpenSSH’s sftp-server';
 
-async function sshSetup() {
+async function sshSetup({ editorFor } = {}) {
   const home = tmp('tinta-ssh-home-');
   fs.writeFileSync(path.join(home, '.profile'), '# profile\n');
   const srv = await startSshServer({ shell: '/bin/bash', home, env: { PATH: '/usr/local/bin:/usr/bin:/bin' } });
@@ -272,6 +335,7 @@ async function sshSetup() {
     remote,
     store: { read: () => stored, write: (d) => (stored = d) },
     onRequest: async (info) => (asked.push(info), answerWith),
+    ...(editorFor ? { editorFor } : {}),
   });
   return {
     srv, remote, cli: cliRef, id: conn.id, home, asked, statuses,
@@ -353,6 +417,57 @@ test('over SSH: set up from Tinta, then tinta notes.txt:3 typed there opens it h
     st = await s.cli.status(s.id);
     assert.equal(st.installed, false);
     assert.equal(fs.readFileSync(path.join(s.home, '.profile'), 'utf8').trim(), '# profile');
+  } finally {
+    await s.done();
+  }
+});
+
+test('over SSH: tinta-edit goes up with the command (the build for the server’s system), once per version; .watching says Tinta is there', { skip: sshSkip }, async () => {
+  const builds = tmp('tinta-edit-builds-');
+  const te = require('../electron/tintaEdit.cjs');
+  const here = te.targetOfUname(spawnSync('uname', ['-s'], { encoding: 'utf8' }).stdout, spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout);
+  let version = '9.9.1';
+  const write = () => {
+    fs.mkdirSync(path.join(builds, te.targetKey(here)), { recursive: true });
+    fs.writeFileSync(path.join(builds, te.targetKey(here), 'tinta-edit'), `#!/bin/sh\n[ "$1" = --version ] && echo "tinta-edit ${version}" && exit 0\necho "editing $*"\n`);
+  };
+  write();
+  const asked = [];
+  const s = await sshSetup({ editorFor: (t) => (asked.push(te.targetKey(t)), te.targetKey(t) === te.targetKey(here) ? { file: path.join(builds, te.targetKey(t), 'tinta-edit'), version } : null) });
+  try {
+    let st = await s.cli.status(s.id);
+    assert.equal(st.editor.version, '', 'none there yet');
+    assert.equal(st.editor.available, true);
+    const set = await s.cli.install(s.id);
+    assert.equal(set.editor.version, '9.9.1');
+    assert.equal(set.editor.current, true);
+    assert.equal(set.editor.target, te.targetKey(here));
+    const placed = path.join(s.home, '.tinta', 'bin', 'tinta-edit');
+    assert.equal(fs.statSync(placed).mode & 0o777, 0o755);
+    assert.ok(!fs.existsSync(path.join(s.home, '.tinta', 'bin', '.tinta-edit.new')));
+    const r = await onServer(s, 'cd ~ && tinta-edit --version');
+    assert.equal(r.out.trim(), 'tinta-edit 9.9.1', 'on the PATH of a new login shell');
+
+    // The same version: not sent again.
+    const before = fs.statSync(placed).mtimeMs;
+    await sleep(50);
+    await s.cli.install(s.id);
+    assert.equal(fs.statSync(placed).mtimeMs, before);
+    // A newer one: replaced.
+    version = '9.9.2';
+    write();
+    st = await s.cli.install(s.id);
+    assert.equal(st.editor.version, '9.9.2');
+
+    // While Tinta looks at the server, .watching stays fresh.
+    s.cli.setEager([s.id]);
+    const mark = path.join(s.home, '.tinta', 'requests', '.watching');
+    for (let i = 0; i < 50 && !fs.existsSync(mark); i++) await sleep(100);
+    assert.ok(fs.existsSync(mark), '.watching written');
+    assert.ok(Date.now() - fs.statSync(mark).mtimeMs < 10000);
+
+    await s.cli.remove(s.id);
+    assert.ok(!fs.existsSync(path.join(s.home, '.tinta')));
   } finally {
     await s.done();
   }

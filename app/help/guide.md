@@ -48,6 +48,29 @@ The scripts name this copy of Tinta. When it moves (a portable exe or an AppImag
 
 On a server you reach over SSH, a `tinta` there opens its files here too: see [The tinta command on a server](#the-tinta-command-on-a-server-ssh).
 
+The tinta command brings **tinta-edit** along: an editor that works inside the terminal itself (below).
+
+### tinta-edit: an editor in the terminal
+
+`tinta-edit notes.txt` edits the file right in the terminal, without a window: over SSH, in a server's console, as `EDITOR` for `git commit` and `crontab -e`, wherever nano would do. It reads and writes files the way Tinta does: each line keeps its own ending (CRLF stays CRLF; a mixed file stays mixed except for the lines you add), UTF-8 with or without a BOM, UTF-16 and Windows-1252 come back as they were, and a file is written in place (its owner, permissions and links stay) after the new text was written whole beside it. If the connection drops, what was not saved is kept beside the file as `notes.txt.tinta-save`.
+
+| Keys | |
+| --- | --- |
+| Ctrl+S, Ctrl+Q | Save; quit (it asks about unsaved changes) |
+| Ctrl+F, F3, Ctrl+R | Find as you type (Alt+C any case or this case, Alt+R regular expression); next match; replace, asking Yes / No / All the rest |
+| Ctrl+G | Go to line (`120`, or `120:5`) |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut (the whole line when nothing is selected), paste. Text from your computer: the terminal's own paste. |
+| Ctrl+K, Ctrl+D, Alt+Up/Down | Cut the line, duplicate it, move it |
+| Tab, Shift+Tab, Ctrl+/ | Indent, outdent, comment the lines |
+| Ctrl+O, Ctrl+W, Alt+, Alt+. | Open another file (Tab completes), close one, go between them |
+| Ctrl+P | Every command: wrap long lines (Alt+Z), line numbers, line endings LF or CRLF, encoding, tabs or spaces, sort, upper and lower case… |
+| F1 | All the keys |
+
+The mouse works (click, drag, double-click a word, the wheel); **Alt+M** gives it back to the terminal, to select its text the terminal's way (most terminals also do that with Shift+drag). `tinta-edit app.log:120:5` and `tinta-edit +120 app.log` open at a line; `some-command | tinta-edit -` edits what a command printed; `tinta-edit -r file` only shows it.
+
+**Where it is**: installing the tinta command (above) puts `tinta-edit` beside `tinta`, on your PATH the same way. **Setting the tinta command up on a server** puts the build for that server's system there too. It is also a download of its own on each release (`tinta-edit-<version>-linux-amd64`, `-windows-amd64.exe`, `-darwin-arm64`…, with their SHA-256 sums): one file, nothing to install; copy it anywhere and run it (on Linux and macOS, `chmod +x` it first). Builds: Windows, macOS and Linux on x64 and ARM, 32-bit ARM Linux (Raspberry Pi) and FreeBSD.
+
 ### Android: the app
 
 The editor as an Android app, with what a web page cannot do: **Open with** from other apps, **Folders** on the phone, **servers** and **terminals**. For Android 7 and later on 64-bit phones (nearly all from the last ten years).
@@ -1080,11 +1103,11 @@ Working there:
 
 On a server you reach over SSH (Linux, macOS, the BSDs, Windows), `tinta notes.txt` typed in a terminal **there** opens the server's file **here**, in a tab saved over the same connection: edit it with everything Tinta has instead of nano or vi, without a desktop on the server. Like VS Code's `code` in its remote terminals.
 
-**Set it up** once per server: a server's ⋯ in Folders (or its header) → **The tinta command on this server…**, a terminal on it → right-click → **The tinta command on …**, **Settings → Desktop → On a server…**, or *The tinta command on a server* in Ctrl+Shift+P. **Set it up there** writes a small script into `~/.tinta` on the server and puts `~/.tinta/bin` on your PATH there:
+**Set it up** once per server: a server's ⋯ in Folders (or its header) → **The tinta command on this server…**, a terminal on it → right-click → **The tinta command on …**, **Settings → Desktop → On a server…**, or *The tinta command on a server* in Ctrl+Shift+P. **Set it up there** writes a small script into `~/.tinta` on the server, with [tinta-edit](#tinta-edit-an-editor-in-the-terminal) for the server's system beside it (about 3 MB; sent again only when Tinta has a newer one), and puts `~/.tinta/bin` on your PATH there:
 - **Linux, macOS, BSD**: a small `tinta` in `~/.local/bin` or `~/bin` when your login shell's PATH has one of them (it works at once), else a line that reads `~/.tinta/env` in your shell's start file (`~/.bashrc` and `~/.profile` for bash, `~/.zshenv`, fish's `conf.d`, `~/.cshrc`). New terminals there have it; in one open already, run the line the dialog shows (`. ~/.tinta/env`), or **Type it in the terminal**.
 - **Windows** (OpenSSH, Server 2016 and later): `tinta.cmd` and a PowerShell script in `%USERPROFILE%\.tinta`, and `%USERPROFILE%\.tinta\bin` added to your user Path. New connections have it; in one open already, the dialog gives the line for PowerShell (`$env:Path += ";$HOME\.tinta\bin"`) and for cmd.
 
-The dialog says whether a new terminal there finds it, offers **Update it** when this Tinta has a newer one, and **Remove…** takes all of it off (the scripts, `~/.tinta`, the line or the Path entry it added).
+The dialog says whether a new terminal there finds it and which tinta-edit is there, offers **Update it** when this Tinta has a newer one of either, and **Remove…** takes all of it off (the scripts, tinta-edit, `~/.tinta`, the line or the Path entry it added).
 
 | Type on the server | What happens here |
 | --- | --- |
@@ -1093,8 +1116,9 @@ The dialog says whether a new terminal there finds it, offers **Update it** when
 | `tinta new.md` | A new file, made on the server when you **Save** it. |
 | `tinta .` | The folder shows in Folders. |
 | `tinta -w file` | It waits until you close the tab: for `git commit`, `crontab -e` or anything that runs an editor (`git config --global core.editor "tinta -w"`, or `EDITOR="tinta -w"`). Ctrl+C stops waiting. |
+| `tinta -t file` | It edits the file right there in the terminal, with tinta-edit (so does `tinta-edit file`). |
 
-It works while Tinta is open on your computer and connected to that server: in Tinta's own terminals on it; after `ssh server` typed in a Tinta terminal, when the login matches a saved server connection (Tinta connects by itself when it can sign in without asking: the host key known, and a key, the agent or a saved password); and in any other terminal (Windows Terminal, PuTTY) while Tinta is connected to it, with Folders or a tab on it. When Tinta does not answer within 10 seconds, the command says so. It opens files on that same server only, as the user you connect with: `sudo` or another user's terminal is not seen.
+It works while Tinta is open on your computer and connected to that server: in Tinta's own terminals on it; after `ssh server` typed in a Tinta terminal, when the login matches a saved server connection (Tinta connects by itself when it can sign in without asking: the host key known, and a key, the agent or a saved password); and in any other terminal (Windows Terminal, PuTTY) while Tinta is connected to it, with Folders or a tab on it. **When Tinta is not there**, `tinta file` edits it right in the terminal with tinta-edit: at once when Tinta has not looked at the server for a few minutes (it marks `~/.tinta/requests/.watching` while connected), else after 5 seconds without an answer. Without tinta-edit there, the command says Tinta did not answer after 10 seconds. It opens files on that same server only, as the user you connect with: `sudo` or another user's terminal is not seen.
 
 ### Git on a server
 
@@ -1290,6 +1314,8 @@ Settings → **Keys** (also **Help → Keys…** on the desktop, or **Keys** in 
 - **Obtainium says the app cannot be updated ("signatures do not match")**: an APK built elsewhere (or a test build) is installed. Uninstall Tinta and install it again from Obtainium (sync with GitHub first, or your files on the phone go with it).
 - **Android app: Open a folder does nothing**: it needs **All files access**. Allow it in Android's settings (Apps → Tinta → Permissions, or the screen it opened), come back and tap **Open a folder…** again.
 - **Git in the editor says "Permission denied (publickey)" but `ssh -T` works in PowerShell (Windows)**: Git for Windows uses its own ssh, which does not see Windows' ssh-agent where your key is loaded. Tell Git to use Windows' ssh: `git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe`, then Pull again. Before 0.52 the editor's Fetch, Pull and Push did not follow that setting (they always ran Git's own ssh): update, or set a user environment variable `GIT_SSH_COMMAND` = `C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes` and open the editor again.
+- **`tinta` on a server edits in the terminal instead of opening in Tinta** (tinta-edit): Tinta was not connected to that server, or did not answer within 5 seconds. Quit tinta-edit (Ctrl+Q), connect Tinta to the server (a terminal, Folders or a tab on it) and run `tinta` again. `tinta -t file` asks for the terminal on purpose.
+- **tinta-edit shows odd characters or no colors**: it uses the terminal's own 16 colors and needs `TERM` set (`xterm-256color` in most terminals). On Windows it needs Windows 10 / Server 2016 or later. Lines drawn as `^[` are control characters in the file, shown, not hidden.
 - **`tinta` on a server says "Tinta did not answer"**: Tinta must be open on your computer and connected to that server (a terminal, Folders or a tab on it). After `ssh` in a Tinta terminal it connects by itself only when it can sign in without asking: connect it once from Folders (to trust its host key, or save its password). As `root` through `sudo`, the request goes to root's home, which Tinta (connected as you) does not look at: run `tinta` as yourself.
 - **`tinta` on a server: "command not found"**: in a terminal opened before it was set up, run the line its dialog shows (`. ~/.tinta/env`, or on Windows `$env:Path += ";$HOME\.tinta\bin"`), or open a new terminal. If a new one still does not find it, open the dialog again: it says what a new terminal there finds.
 - **Git or another editor says a file "was CRLF" or "needs converting"**: it was made with other line endings than the rest. Click the line endings in the status bar to convert it, or right-click its folder in Folders → **Line endings**. To have new files made one way everywhere, set **Settings → Editor → Line endings of new files**, or put `end_of_line = crlf` (or `lf`) in the project's `.editorconfig`.

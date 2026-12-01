@@ -72,3 +72,43 @@ jobs:
           DAP_REAL_REQUIRED: '1'
           JS_DEBUG_DIR: ${{ runner.temp }}/debuggers
         run: DEBUGPY_PYTHON="$(command -v python)" node --test test/dap-real.test.js
+
+  # tinta-edit, the editor for the terminal (tinta-edit/, Go): its tests on each system (the
+  # simulated screen), this system's build driven in a real terminal (a pty: Linux and macOS), and
+  # every target the installers carry built once (on Linux).
+  tinta-edit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tinta-edit/go.mod
+          cache-dependency-path: tinta-edit/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: go vet and go test
+        working-directory: tinta-edit
+        shell: bash
+        run: |
+          test -z "$(gofmt -l .)" || { echo "::error::gofmt: $(gofmt -l . | tr '\n' ' ')"; exit 1; }
+          go vet ./...
+          go test ./...
+      - run: node scripts/tinta-edit.mjs --here
+      - name: In a real terminal
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bin=$(ls out/tinta-edit/*/tinta-edit)
+          python3 scripts/tinta-edit-smoke.py "$bin" "$(node -p "require('./package.json').version")"
+      - name: Runs
+        if: runner.os == 'Windows'
+        shell: bash
+        run: out/tinta-edit/windows-*/tinta-edit.exe --version
+      - name: Every target
+        if: runner.os == 'Linux'
+        run: node scripts/tinta-edit.mjs --assets release-assets && ls -l out/tinta-edit/*/ release-assets

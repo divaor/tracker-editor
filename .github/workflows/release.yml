@@ -19,7 +19,39 @@ permissions:
   contents: write
 
 jobs:
+  # tinta-edit, the editor for the terminal (tinta-edit/, Go): every target built once; the
+  # installers carry them all (this computer's for the tinta command, the others to put on
+  # servers), and the release has each as a portable download with SHA256SUMS.
+  tinta-edit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tinta-edit/go.mod
+          cache-dependency-path: tinta-edit/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: go test
+        working-directory: tinta-edit
+        run: go vet ./... && go test ./...
+      - run: node scripts/tinta-edit.mjs --assets release-assets
+      - name: In a real terminal
+        run: python3 scripts/tinta-edit-smoke.py out/tinta-edit/linux-amd64/tinta-edit "$(node -p "require('./package.json').version")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tinta-edit-builds
+          if-no-files-found: error
+          path: out/tinta-edit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tinta-edit-portable
+          if-no-files-found: error
+          path: release-assets/*
+
   build:
+    needs: tinta-edit
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +97,19 @@ jobs:
           for f in tinta.html version.json files.json LICENSE js/app.min.js js/PreConfig.js resources/dia.txt; do
             test -s "app/vendor/drawio/$f" || { echo "::error::app/vendor/drawio/$f is missing"; exit 1; }
           done
+      # tinta-edit's builds (above) into out/tinta-edit, which electron-builder carries as resources.
+      - uses: actions/download-artifact@v8
+        with:
+          name: tinta-edit-builds
+          path: out/tinta-edit
+      - name: Check tinta-edit is in the app
+        shell: bash
+        run: |
+          for t in linux-amd64 linux-arm64 linux-arm darwin-arm64 darwin-amd64 freebsd-amd64; do
+            test -s "out/tinta-edit/$t/tinta-edit" || { echo "::error::tinta-edit for $t is missing"; exit 1; }
+            chmod 755 "out/tinta-edit/$t/tinta-edit"
+          done
+          for t in windows-amd64 windows-arm64; do test -s "out/tinta-edit/$t/tinta-edit.exe" || { echo "::error::tinta-edit for $t is missing"; exit 1; }; done
       - run: npx electron-builder --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -145,8 +190,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: tracker-editor-*
           path: artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: tinta-edit-portable
+          path: artifacts
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}

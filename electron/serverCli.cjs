@@ -23,9 +23,11 @@
 const posix = require('node:path').posix;
 const win32 = require('node:path').win32;
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const tintaEdit = require('./tintaEdit.cjs');
 const { lineSuffix } = require('./shellIntegration.cjs');
 
-const VERSION = 1;
+const VERSION = 2; // 2: tinta-edit beside it (-t, and when Tinta is not watching)
 const MARK = 'Tinta command (server)';
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const MAX_REQUEST = 16 * 1024;
@@ -37,6 +39,10 @@ const FRESH_MS = 60 * 1000; // a request older than this (the server's clock) is
 const OLD_MS = 24 * 3600 * 1000; // answers and leftovers nobody took, removed after a day
 const CLEAN_EVERY_MS = 10 * 60 * 1000;
 const QUIET_AGAIN_MS = 60 * 1000;
+// While Tinta watches a server it touches ~/.tinta/requests/.watching this often; the command takes
+// one younger than 3 minutes as Tinta being there (else, with tinta-edit, it edits in the terminal).
+const TELL_EVERY_MS = 60 * 1000;
+const WATCHING = '.watching';
 
 // ---- What goes on the server (ASCII only: Windows PowerShell reads a script without a BOM as ANSI) ----
 // String.raw texts with no "${" and no backquote, so what is written is what is read here.
@@ -45,9 +51,10 @@ const POSIX_SCRIPT = String.raw`#!/bin/sh
 # Tinta command (server): tinta FILE opens it in Tinta on your computer.
 # Tinta wrote this (a server's menu in Tinta: The tinta command on this server...) and writes it
 # again to update it. Tinta, open on your computer and connected to this server, takes what it
-# asks for from ~/.tinta/requests.
-TINTA_VERSION=1
+# asks for from ~/.tinta/requests. Without Tinta there, tinta-edit (beside it) edits in the terminal.
+TINTA_VERSION=2
 dir="$HOME/.tinta/requests"
+ed="$HOME/.tinta/bin/tinta-edit"
 limit=$TINTA_ANSWER_SECONDS
 case $limit in ''|*[!0-9]*) limit=10 ;; esac
 nl='
@@ -57,28 +64,41 @@ usage() {
 Usage: tinta [-w] FILE...      opens the files in Tinta on your computer
        tinta FILE:LINE[:COL]   at that line
        tinta FOLDER            shows the folder in Tinta's Folders
-  -w, --wait   waits until you close them in Tinta (EDITOR="tinta -w" for git, crontab -e)
+  -w, --wait       waits until you close them in Tinta (EDITOR="tinta -w" for git, crontab -e)
+  -t, --terminal   edits them here, in this terminal (tinta-edit)
 A name that is not there opens as a new file, made when you save it.
-Tinta must be open on your computer and connected to this server.
+When Tinta is not open on your computer and connected to this server, tinta-edit edits
+them here instead (tinta-edit FILE does that too).
 EOF
 }
 wait=0
-n=0
+term=0
 opts=1
-for a in "$@"; do
+for a do
+  shift
   if [ "$opts" = 1 ]; then
     case $a in
       --) opts=0; continue ;;
       -w|--wait) wait=1; continue ;;
+      -t|--terminal) term=1; continue ;;
       -h|--help) usage; exit 0 ;;
       -) echo "tinta: reading from standard input is not supported" >&2; exit 2 ;;
       -?*) echo "tinta: unknown option: $a" >&2; usage >&2; exit 2 ;;
     esac
   fi
   case $a in *"$nl"*) echo "tinta: a name with a line break cannot be opened" >&2; exit 2 ;; esac
-  n=$((n + 1))
+  set -- "$@" "$a"
 done
-if [ "$n" = 0 ]; then usage >&2; exit 2; fi
+if [ "$term" = 1 ]; then
+  if [ -x "$ed" ]; then exec "$ed" -- "$@"; fi
+  echo "tinta: tinta-edit is not on this server. Set the tinta command up again from Tinta to bring it." >&2
+  exit 1
+fi
+if [ "$#" = 0 ]; then usage >&2; exit 2; fi
+if [ -x "$ed" ]; then
+  if [ -z "$(find "$dir" -maxdepth 1 -name .watching -mmin -3 2>/dev/null)" ]; then exec "$ed" -- "$@"; fi
+  if [ "$limit" -gt 5 ]; then limit=5; fi
+fi
 here=$PWD
 [ -n "$here" ] || here=$(pwd) || exit 1
 case $here in *"$nl"*) echo "tinta: this folder's name has a line break" >&2; exit 2 ;; esac
@@ -92,13 +112,7 @@ trap 'exit 130' INT TERM HUP
 {
   echo "tinta $TINTA_VERSION"
   printf 'cwd %s\n' "$here"
-  opts=1
-  for a in "$@"; do
-    if [ "$opts" = 1 ]; then
-      case $a in --) opts=0; continue ;; -w|--wait) continue ;; esac
-    fi
-    printf 'arg %s\n' "$a"
-  done
+  for a do printf 'arg %s\n' "$a"; done
   if [ "$wait" = 1 ]; then echo wait; fi
 } > "$tmp" || exit 1
 mv -f "$tmp" "$dir/$id.open" || exit 1
@@ -108,6 +122,10 @@ while [ ! -f "$dir/$id.reply" ]; do
   if [ $((now - start)) -ge "$limit" ]; then
     if mv "$dir/$id.open" "$dir/.$id.gone" 2>/dev/null; then
       rm -f "$dir/.$id.gone"
+      if [ -x "$ed" ]; then
+        echo "tinta: Tinta did not answer, so tinta-edit edits it here." >&2
+        exec "$ed" -- "$@"
+      fi
       echo "tinta: Tinta did not answer. Open Tinta on your computer and connect it to this server (a terminal or Folders on it), then try again." >&2
       exit 1
     fi
@@ -160,6 +178,13 @@ inlogin() {
 case $shname in csh|tcsh) findcmd='which tinta' ;; fish) findcmd='command -s tinta' ;; *) findcmd='command -v tinta' ;; esac
 `;
 
+// The server's system and the tinta-edit there (its first line of --version).
+const EDITOR_SH = String.raw`echo "machine=$(uname -m 2>/dev/null)"
+echo "editor=$("$HOME/.tinta/bin/tinta-edit" --version 2>/dev/null | head -n 1)"
+`;
+const PROBE_SH = String.raw`echo "system=$(uname -s 2>/dev/null)"
+` + EDITOR_SH;
+
 const STATUS_SH = [
   LOGIN_SH,
   String.raw`v=$(sed -n 's/^TINTA_VERSION=//p' "$HOME/.tinta/bin/tinta" 2>/dev/null | head -n 1)
@@ -168,6 +193,7 @@ echo "shell=$shname"
 echo "system=$(uname -s 2>/dev/null)"
 echo "found=$(inlogin "$findcmd")"
 `,
+  EDITOR_SH,
 ].join('\n');
 
 const INSTALL_SH = [
@@ -181,6 +207,10 @@ cat > "$t/bin/.tinta.new" <<'TINTA_END_OF_SCRIPT'`,
   'TINTA_END_OF_SCRIPT',
   String.raw`[ -s "$t/bin/.tinta.new" ] || exit 42
 chmod 755 "$t/bin/.tinta.new" && mv -f "$t/bin/.tinta.new" "$t/bin/tinta" || exit 42
+if [ -s "$t/bin/.tinta-edit.new" ]; then
+  chmod 755 "$t/bin/.tinta-edit.new" && mv -f "$t/bin/.tinta-edit.new" "$t/bin/tinta-edit" || exit 44
+fi
+rm -f "$t/bin/.tinta-edit.new"
 cat > "$t/env" <<'TINTA_END_OF_SCRIPT'`,
   POSIX_ENV.replace(/\n$/, ''),
   'TINTA_END_OF_SCRIPT',
@@ -199,6 +229,9 @@ if [ -z "$how" ]; then
         if printf '%s\n' '#!/bin/sh' '# Tinta command (server): runs ~/.tinta/bin/tinta (Tinta put this here, on your PATH).' 'exec "$HOME/.tinta/bin/tinta" "$@"' > "$d/tinta" && chmod 755 "$d/tinta"; then
           how=link
           echo "link=$d/tinta"
+          if [ -x "$t/bin/tinta-edit" ] && { [ ! -e "$d/tinta-edit" ] || ours "$d/tinta-edit"; }; then
+            printf '%s\n' '#!/bin/sh' '# Tinta command (server): runs ~/.tinta/bin/tinta-edit (Tinta put this here, on your PATH).' 'exec "$HOME/.tinta/bin/tinta-edit" "$@"' > "$d/tinta-edit" && chmod 755 "$d/tinta-edit"
+          fi
           break
         fi
       fi
@@ -232,11 +265,14 @@ if [ -z "$how" ]; then
 fi
 echo "how=$how"
 `,
+  EDITOR_SH,
 ].join('\n');
 
 const REMOVE_SH = String.raw`[ -n "$HOME" ] || exit 43
 for d in "$HOME/.local/bin" "$HOME/bin"; do
-  if [ -f "$d/tinta" ] && grep -q 'Tinta command (server)' "$d/tinta"; then rm -f "$d/tinta" && echo "removed=$d/tinta"; fi
+  for n in tinta tinta-edit; do
+    if [ -f "$d/$n" ] && grep -q 'Tinta command (server)' "$d/$n"; then rm -f "$d/$n" && echo "removed=$d/$n"; fi
+  done
 done
 zd=$ZDOTDIR
 [ -n "$zd" ] || zd=$HOME
@@ -259,7 +295,7 @@ const crlf = (text) => text.replace(/\r?\n/g, '\r\n');
 // policy that allows no scripts would stop it).
 const WIN_CMD = crlf(String.raw`@echo off
 rem Tinta command (server): tinta FILE opens it in Tinta on your computer.
-rem Tinta wrote this and writes it again to update it (TINTA_VERSION=1). It runs ..\tinta.ps1.
+rem Tinta wrote this and writes it again to update it (TINTA_VERSION=2). It runs ..\tinta.ps1.
 powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\tinta.ps1" %*
 exit /b %ERRORLEVEL%
 `);
@@ -267,10 +303,12 @@ exit /b %ERRORLEVEL%
 const WIN_PS1 = crlf(String.raw`# Tinta command (server): tinta FILE opens it in Tinta on your computer.
 # Tinta wrote this (a server's menu in Tinta: The tinta command on this server...) and writes it
 # again to update it. Tinta, open on your computer and connected to this server, takes what it
-# asks for from ~\.tinta\requests. tinta.cmd (in ~\.tinta\bin, on your Path) runs it.
-$TintaVersion = 1
+# asks for from ~\.tinta\requests. tinta.cmd (in ~\.tinta\bin, on your Path) runs it. Without
+# Tinta there, tinta-edit.exe (beside tinta.cmd) edits in the terminal.
+$TintaVersion = 2
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $HOME '.tinta\requests'
+$ed = Join-Path $HOME '.tinta\bin\tinta-edit.exe'
 $limit = 10
 if ($env:TINTA_ANSWER_SECONDS -match '^\d+$') { $limit = [int]$env:TINTA_ANSWER_SECONDS }
 function Say([string]$text) { [Console]::Out.WriteLine($text) }
@@ -280,12 +318,15 @@ function Show-Usage([string]$to) {
     'Usage: tinta [-w] FILE...      opens the files in Tinta on your computer',
     '       tinta FILE:LINE[:COL]   at that line',
     '       tinta FOLDER            shows the folder in Tinta''s Folders',
-    '  -w, --wait   waits until you close them in Tinta (git config --global core.editor "tinta -w")',
+    '  -w, --wait       waits until you close them in Tinta (git config --global core.editor "tinta -w")',
+    '  -t, --terminal   edits them here, in this terminal (tinta-edit)',
     'A name that is not there opens as a new file, made when you save it.',
-    'Tinta must be open on your computer and connected to this server.')
+    'When Tinta is not open on your computer and connected to this server, tinta-edit edits',
+    'them here instead (tinta-edit FILE does that too).')
   foreach ($l in $lines) { & $to $l }
 }
 $wait = $false
+$term = $false
 $opts = $true
 $files = @()
 foreach ($a in $args) {
@@ -293,13 +334,32 @@ foreach ($a in $args) {
   if ($opts) {
     if ($a -eq '--') { $opts = $false; continue }
     if ($a -eq '-w' -or $a -eq '--wait') { $wait = $true; continue }
+    if ($a -eq '-t' -or $a -eq '--terminal') { $term = $true; continue }
     if ($a -eq '-h' -or $a -eq '--help') { Show-Usage 'Say'; exit 0 }
     if ($a -like '-?*') { Complain ('tinta: unknown option: ' + $a); Show-Usage 'Complain'; exit 2 }
   }
   if ($a.IndexOf([char]10) -ge 0 -or $a.IndexOf([char]13) -ge 0) { Complain 'tinta: a name with a line break cannot be opened'; exit 2 }
   $files += $a
 }
+function Edit-Here {
+  $pass = @($files | ForEach-Object { if ($_ -like '-*') { '.\' + $_ } else { $_ } })
+  & $ed @pass
+  exit $LASTEXITCODE
+}
+$hasEd = Test-Path -LiteralPath $ed
+if ($term) {
+  if ($hasEd) { Edit-Here }
+  Complain 'tinta: tinta-edit is not on this server. Set the tinta command up again from Tinta to bring it.'
+  exit 1
+}
 if ($files.Count -eq 0) { Show-Usage 'Complain'; exit 2 }
+if ($hasEd) {
+  $mark = Join-Path $dir '.watching'
+  $watched = $false
+  if (Test-Path -LiteralPath $mark) { $watched = ((Get-Date) - (Get-Item -LiteralPath $mark).LastWriteTime).TotalMinutes -lt 3 }
+  if (-not $watched) { Edit-Here }
+  if ($limit -gt 5) { $limit = 5 }
+}
 $here = (Get-Location).ProviderPath
 if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
 $id = [guid]::NewGuid().ToString('N')
@@ -323,6 +383,7 @@ try {
       try { [IO.File]::Move($open, $gone); $withdrawn = $true } catch { }
       if ($withdrawn) {
         [IO.File]::Delete($gone)
+        if ($hasEd) { Complain 'tinta: Tinta did not answer, so tinta-edit edits it here.'; Edit-Here }
         Complain 'tinta: Tinta did not answer. Open Tinta on your computer and connect it to this server (a terminal or Folders on it), then try again.'
         exit 1
       }
@@ -356,7 +417,12 @@ const WIN_STATUS_PS = String.raw`$ErrorActionPreference = 'SilentlyContinue'
 $c = @(Get-Command tinta -CommandType Application)
 $found = ''
 if ($c.Count -gt 0) { $found = [string]$c[0].Path }
-$o = 'ps=' + $PSVersionTable.PSVersion.ToString() + [char]10 + 'os=' + [Environment]::OSVersion.Version.ToString() + [char]10 + 'found=' + $found
+$m = $env:PROCESSOR_ARCHITEW6432
+if (-not $m) { $m = $env:PROCESSOR_ARCHITECTURE }
+$e = Join-Path $HOME '.tinta\bin\tinta-edit.exe'
+$v = ''
+if (Test-Path -LiteralPath $e) { $v = [string](& $e --version | Select-Object -First 1) }
+$o = 'ps=' + $PSVersionTable.PSVersion.ToString() + [char]10 + 'os=' + [Environment]::OSVersion.Version.ToString() + [char]10 + 'found=' + $found + [char]10 + 'machine=' + $m + [char]10 + 'editor=' + $v
 [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($o)))`;
 // ~\.tinta\bin at the end of the user's Path (read and written raw: %VARIABLES% stay as written).
 const WIN_PATH_ADD_PS = String.raw`$ErrorActionPreference = 'Stop'
@@ -531,7 +597,7 @@ function nowLine({ windows, shell = '', how = '' }) {
  * `setEager(ids)`: the servers a terminal of Tinta's is on (looked at more often; one known to have
  * the command and that signs in without questions is connected for it).
  */
-function createServerCli({ remote, store, onRequest, now = () => Date.now(), timers = { setTimeout, clearTimeout } }) {
+function createServerCli({ remote, store, onRequest, editorFor = () => null, now = () => Date.now(), timers = { setTimeout, clearTimeout } }) {
   const saved = (() => {
     try {
       return store.read() ?? {};
@@ -654,6 +720,11 @@ function createServerCli({ remote, store, onRequest, now = () => Date.now(), tim
           unwatch(id);
         }
         return;
+      }
+      // Tinta is here: the command waits for it instead of editing in the terminal.
+      if (now() - (w.toldAt ?? 0) > TELL_EVERY_MS) {
+        w.toldAt = now();
+        await s.write(posix.join(w.dir, WATCHING), Buffer.from('Tinta takes what tinta asks for while this file is younger than 3 minutes.\n')).catch(() => {});
       }
       const serverNow = now() + w.skew;
       const fresh = entries.filter((e) => !e.dir && e.name.endsWith('.open') && ID.test(e.name.slice(0, -5))).sort((a, b) => a.mtimeMs - b.mtimeMs);
@@ -792,11 +863,11 @@ function createServerCli({ remote, store, onRequest, now = () => Date.now(), tim
         const version = versionOf(await readText(s, posix.join(home, '.tinta', 'tinta.ps1')));
         const cmd = await s.stat(posix.join(home, '.tinta', 'bin', 'tinta.cmd'));
         const probe = await runPs(s, WIN_STATUS_PS).catch(() => ({}));
-        return summary({ home, windows, version: cmd ? version : 0, found: probe.found ?? '', shell: 'powershell', ps: probe.ps ?? '', os: probe.os ?? '' }, id);
+        return summary({ home, windows, version: cmd ? version : 0, found: probe.found ?? '', shell: 'powershell', ps: probe.ps ?? '', os: probe.os ?? '', editor: editorState('windows', probe) }, id);
       }
       const r = await s.runArgs(STATUS_SH, [], { timeout: 30000 });
       const kv = parseKv(r.stdout.toString('utf8'));
-      return summary({ home, windows, version: Number(kv.version) || 0, found: /^\//.test(kv.found ?? '') ? kv.found : '', shell: kv.shell ?? '', system: kv.system ?? '' }, id);
+      return summary({ home, windows, version: Number(kv.version) || 0, found: /^\//.test(kv.found ?? '') ? kv.found : '', shell: kv.shell ?? '', system: kv.system ?? '', editor: editorState(kv.system, kv) }, id);
     },
 
     /** Writes the command there (again, to update it) and puts it on the PATH: status plus { how, rc, link, now }. */
@@ -804,9 +875,10 @@ function createServerCli({ remote, store, onRequest, now = () => Date.now(), tim
       const s = await remote.sshSession(id);
       const { home, windows, dir } = await placeOf(s);
       let done;
+      const t = posix.join(home, '.tinta');
+      await mkdirs(s, t, posix.join(t, 'bin'), dir);
+      const editor = await putEditor(s, { home, windows });
       if (windows) {
-        const t = posix.join(home, '.tinta');
-        await mkdirs(s, t, posix.join(t, 'bin'), dir);
         await s.write(posix.join(t, 'tinta.ps1'), Buffer.from(WIN_PS1, 'utf8'));
         await s.write(posix.join(t, 'bin', 'tinta.cmd'), Buffer.from(WIN_CMD, 'utf8'));
         const path = await runPs(s, WIN_PATH_ADD_PS);
@@ -823,7 +895,7 @@ function createServerCli({ remote, store, onRequest, now = () => Date.now(), tim
         watch(id);
       }
       const now = await api.status(id);
-      return { ...now, ...done, now: nowLine({ windows, shell: now.shell || done.shell, how: done.how }) };
+      return { ...now, ...done, ...(editor.problem ? { editorProblem: editor.problem } : {}), now: nowLine({ windows, shell: now.shell || done.shell, how: done.how }) };
     },
 
     /** Takes it off the server: the scripts, ~/.tinta, the PATH entry or start-file line Tinta added. */
@@ -852,8 +924,51 @@ function createServerCli({ remote, store, onRequest, now = () => Date.now(), tim
     },
   };
 
+  // tinta-edit there: its version, the build that fits the server, and ours of it (null: none in this Tinta).
+  function editorState(system, kv) {
+    const target = tintaEdit.targetOfUname(system, kv.machine);
+    const ours = target ? editorFor(target) : null;
+    const version = tintaEdit.versionFromOutput(kv.editor);
+    return {
+      version,
+      machine: String(kv.machine ?? ''),
+      target: target ? tintaEdit.targetKey(target) : '',
+      available: Boolean(ours),
+      current: Boolean(version) && (!ours?.version || version === ours.version),
+    };
+  }
+
+  // Our build of tinta-edit for the server's system, put there unless that version is there already.
+  async function putEditor(s, { home, windows }) {
+    let kv;
+    if (windows) kv = await runPs(s, WIN_STATUS_PS).catch(() => ({}));
+    else kv = parseKv((await s.runArgs(PROBE_SH, [], { timeout: 30000 }).catch(() => ({ stdout: Buffer.from('') }))).stdout.toString('utf8'));
+    const state = editorState(windows ? 'windows' : kv.system, kv);
+    const target = tintaEdit.targetOfUname(windows ? 'windows' : kv.system, kv.machine);
+    const ours = target ? editorFor(target) : null;
+    if (!ours) return { ...state, problem: target ? '' : `tinta-edit has no build for this server (${kv.system || 'its system'} ${kv.machine || ''}).`.replace(' )', ')') };
+    if (state.version && state.version === ours.version) return state;
+    const bytes = fs.readFileSync(ours.file);
+    const bin = posix.join(home, '.tinta', 'bin');
+    if (!windows) {
+      await s.write(posix.join(bin, '.tinta-edit.new'), bytes); // INSTALL_SH makes it runnable and puts it in place
+      return state;
+    }
+    const file = posix.join(bin, 'tinta-edit.exe');
+    const part = posix.join(bin, '.tinta-edit.new.exe');
+    await s.write(part, bytes);
+    try {
+      if (await s.stat(file)) await s.remove(file);
+      await s.rename(part, file);
+    } catch {
+      await s.remove(part).catch(() => {});
+      return { ...state, problem: 'tinta-edit is running on the server, so it was left as it was: set it up again once it is closed.' };
+    }
+    return state;
+  }
+
   // `found`: what a new terminal there runs as tinta; ours when it is the script or the wrapper Tinta wrote.
-  function summary({ home, windows, version, found, shell, system = '', ps = '', os = '' }, id) {
+  function summary({ home, windows, version, found, shell, system = '', ps = '', os = '', editor = null }, id) {
     const installed = version > 0;
     remember(id, installed);
     const ours = windows ? /[\\/]\.tinta[\\/]bin[\\/]tinta\.cmd$/i.test(found) : /\/\.tinta\/bin\/tinta$/.test(found) || [`${home}/.local/bin/tinta`, `${home}/bin/tinta`].includes(found);
@@ -869,6 +984,7 @@ function createServerCli({ remote, store, onRequest, now = () => Date.now(), tim
       other: Boolean(found) && !ours,
       shell,
       ...(windows ? { ps, os } : {}),
+      ...(editor ? { editor } : {}),
     };
   }
 

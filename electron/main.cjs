@@ -23,6 +23,7 @@ const archives = require('./archives.cjs');
 const { eolFiles, eolScan, eolConvert, eolUndo } = require('./eolConvert.cjs');
 const shellIntegration = require('./shellIntegration.cjs');
 const cliCommand = require('./cliCommand.cjs');
+const tintaEdit = require('./tintaEdit.cjs');
 
 const APP_DIR = path.join(__dirname, '..', 'app');
 // draw.io, fetched at build time (scripts/drawio.mjs): served to its sandboxed frame with CORS.
@@ -338,8 +339,16 @@ const remote = remoteFiles.createRemote({
 // (looked at every second; one that has the command and signs in without questions is connected).
 const serverCliQuestions = new Map(); // question id → answer(result)
 const cleanNote = (n) => String(n ?? '').slice(0, 500);
+// tinta-edit, the editor for the terminal: this Tinta's builds (resources/tinta-edit, or out/tinta-edit
+// from npm run tinta-edit), one for this computer's tinta command and one for each server's system.
+const tintaEditRoot = () => tintaEdit.buildsRoot({ packaged: Boolean(app.isPackaged), resourcesPath: process.resourcesPath ?? '' });
+const tintaEditFor = (target) => tintaEdit.binaryFor(tintaEditRoot(), target);
 serverCli = require('./serverCli.cjs').createServerCli({
   remote,
+  editorFor: (target) => {
+    const file = tintaEditFor(target);
+    return file && { file, version: tintaEdit.buildVersion(tintaEditRoot()) };
+  },
   store: { read: () => readJson('server-cli.json', {}), write: (data) => writeJson('server-cli.json', data) },
   onRequest: (info) => askWindow('server-cli:request', serverCliQuestions, info, 30000, { ok: false, message: 'Tinta did not open it in time.' }, { ok: false, message: "Tinta's window is not open." }),
 });
@@ -3319,7 +3328,7 @@ function cliCommandTool() {
   cliTool = null;
   if (!process.versions.electron) return cliTool;
   const launch = cliCommand.launchOf({ execPath: process.execPath, env: process.env, appPath: app.getAppPath(), defaultApp: Boolean(process.defaultApp), noSandbox: app.commandLine.hasSwitch('no-sandbox') });
-  cliTool = cliCommand.createCliCommand({ binDir: cliBinDir(), launch, applied: () => prefs.cli.applied, loginPath: () => lsp.shellPath() });
+  cliTool = cliCommand.createCliCommand({ binDir: cliBinDir(), launch, applied: () => prefs.cli.applied, loginPath: () => lsp.shellPath(), editor: tintaEditFor(tintaEdit.targetOf(process.platform, process.arch)) });
   if (cliTool) cliTool.launch = launch;
   return cliTool;
 }

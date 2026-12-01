@@ -5,3 +5,4 @@ dist/
 android-check/
 .cache/
 app/vendor/drawio/
+out/

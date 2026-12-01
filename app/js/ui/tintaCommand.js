@@ -28,9 +28,10 @@ export function TintaCommandSection({ actions = null } = {}) {
     }
   };
   return html`<h3 class="settings-sub" id="tinta-command">The tinta command</h3>
-    <p class="muted small">In any terminal, <code>tinta notes.txt</code> opens the file here with its folder in Folders, <code>tinta .</code> shows the folder you are in, <code>tinta notes.txt:12</code> opens it at line 12, and a name that is not there yet opens as a new file. <code>tinta</code> alone brings Tinta to the front.</p>
+    <p class="muted small">In any terminal, <code>tinta notes.txt</code> opens the file here with its folder in Folders, <code>tinta .</code> shows the folder you are in, <code>tinta notes.txt:12</code> opens it at line 12, and a name that is not there yet opens as a new file. <code>tinta</code> alone brings Tinta to the front. <code>tinta-edit notes.txt</code> edits it right in the terminal, without a window.</p>
     ${status?.text &&
     html`<p class="notice small ${status.tone ?? ''}" role="status"><${Icon} name=${TONE_ICON[status.tone] ?? 'terminal'} size=${15} /><span>${status.text}</span></p>`}
+    ${status?.editor && html`<p class="notice small ${status.editor.tone}" role="status"><${Icon} name=${TONE_ICON[status.editor.tone] ?? 'terminal'} size=${15} /><span>${status.editor.text}</span></p>`}
     ${status?.error && html`<p class="notice small error" role="alert"><${Icon} name="alert" size=${15} /><span>${status.error}</span></p>`}
     ${(status?.install || status?.remove) &&
     html`<div class="card-actions">
