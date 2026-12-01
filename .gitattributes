@@ -1,2 +1,4 @@
 # Test files are compared byte for byte: never convert their line endings.
 test/fixtures/** binary
+# Go source stays LF on every checkout (gofmt reads CRLF as unformatted).
+tinta-edit/** text eol=lf
