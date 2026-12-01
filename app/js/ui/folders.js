@@ -218,6 +218,11 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   const internalDrag = useRef(null); // paths dragged within a folder on a server
   // Terminals: in the editor on SSH servers and in places, the system's terminal app for folders here (none on FTP).
   const terminalFor = (p) => (isRemotePath(p) ? hasShell(server(remoteParts(p).id)) : Boolean(bridge.terminal));
+  // The tinta command on an SSH server (0.57): its menus set it up there.
+  const serverTintaItem = (p) => {
+    const c = window.desktop?.serverCli && isRemotePath(p) ? server(remoteParts(p).id) : null;
+    return c?.protocol === 'sftp' && { label: `The tinta command on ${connLabel(c)}…`, icon: 'terminal', hint: 'tinta file typed in a terminal there opens it here', run: () => actions.serverTinta(c.id) };
+  };
   const hasTerminal = terminalFor(dir);
   // Mirrors: a folder on a server kept on this computer; inside one, its bar and its settings.
   const mirrored = mirrorOf(dir);
@@ -1341,6 +1346,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     ...(remote
       ? [
           hasShell(conn) && { label: 'Open a terminal', icon: 'terminal', run: () => actions.terminalHere(dir) },
+          serverTintaItem(dir),
           { label: `Edit ${conn?.name ?? 'this server'}…`, icon: 'edit', run: () => actions.editServer(conn) },
           connState?.state === 'connected'
             ? { label: 'Disconnect', icon: 'x', run: () => window.desktop.remote.disconnect(conn.id) }
@@ -1383,6 +1389,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       window.desktop?.compare && { label: 'Open in two panes…', icon: 'panes', run: () => actions.twoPanes(s) },
       window.desktop?.compare && live.length === 2 && { label: `Two panes with ${folderLabel(live.find((x) => x !== s))}`, icon: 'panes', run: () => actions.twoPanes(s, live.find((x) => x !== s)) },
       terminalFor(s) && { label: 'Open a terminal here', icon: 'terminal', run: () => actions.terminalHere(s) },
+      serverTintaItem(s),
       { label: 'Properties', icon: 'info', run: () => actions.showProperties(s) },
       { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(s) },
       { separator: true },

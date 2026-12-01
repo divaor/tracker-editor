@@ -12472,6 +12472,68 @@ button.git-branch:focus-visible {
   margin-top: 6px;
 }
 
+/* The tinta command on a server (ui/serverTinta.js). */
+.server-tinta-dialog .modal-body > p {
+  margin: 0 0 10px;
+}
+
+.stinta-servers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.stinta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 8px;
+}
+
+.stinta-line code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.stinta-sub {
+  margin: 14px 0 6px;
+  font-size: 0.95em;
+}
+
+.stinta-uses {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0 0 10px;
+  font-size: 0.92em;
+}
+
+.stinta-uses dt,
+.stinta-uses dd {
+  margin: 0;
+}
+
+.stinta-uses dd {
+  color: var(--text-2);
+}
+
+@media (max-width: 640px) {
+  .stinta-uses {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stinta-uses dd {
+    margin-bottom: 4px;
+  }
+}
+
 .status-git {
   gap: 4px;
   max-width: 24ch;

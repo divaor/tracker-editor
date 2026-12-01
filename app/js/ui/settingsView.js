@@ -575,7 +575,7 @@ function DesktopCard({ settings, actions }) {
         onChange=${(v) => set({ shell: { enabled: v } })} />
       ${prefs.shell.error && html`<p class="notice small" role="alert">Windows did not take it: ${prefs.shell.error}</p>`}`}
     </div>
-    <${TintaCommandSection} />
+    <${TintaCommandSection} actions=${actions} />
     <h3 class="settings-sub">Folders</h3>
     <div class="field-grid">
       <${Field} label="Opening a picture or a document (PDF, e-book, Word…)" hint="Double-click or Enter. Space always shows it large, and right-click has the other way.">

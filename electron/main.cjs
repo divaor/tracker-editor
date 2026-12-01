@@ -316,6 +316,7 @@ function askWindow(channel, questions, info, ms, fallback, noWindow = fallback) 
     mainWindow.webContents.send(channel, { ...info, question });
   });
 }
+let serverCli = null; // the tinta command on servers (below)
 const remote = remoteFiles.createRemote({
   store: { read: () => readJson('remote.json', {}), write: (data) => writeJson('remote.json', data) },
   secrets: { get: (id, kind) => getSecret(`remote:${id}:${kind}`), set: (id, kind, value) => setSecret(`remote:${id}:${kind}`, value) },
@@ -326,8 +327,63 @@ const remote = remoteFiles.createRemote({
   onStatus: (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('remote:status', status);
     mirrorsOnStatus(status);
+    serverCli?.onStatus(status);
   },
 });
+
+// ---- The tinta command on SSH servers (serverCli.cjs, 0.57) ----
+// `tinta file` typed on a server writes a request there; Tinta, connected, takes it and the page
+// opens what it names (remote:// paths of that server only: serverCli.cjs makes them from the
+// server's own answer, the page never names one). The page says which servers its terminals are on
+// (looked at every second; one that has the command and signs in without questions is connected).
+const serverCliQuestions = new Map(); // question id → answer(result)
+const cleanNote = (n) => String(n ?? '').slice(0, 500);
+serverCli = require('./serverCli.cjs').createServerCli({
+  remote,
+  store: { read: () => readJson('server-cli.json', {}), write: (data) => writeJson('server-cli.json', data) },
+  onRequest: (info) => askWindow('server-cli:request', serverCliQuestions, info, 30000, { ok: false, message: 'Tinta did not open it in time.' }, { ok: false, message: "Tinta's window is not open." }),
+});
+const serverCliPages = new WeakSet();
+// A page that reloads or closes has no tabs any more: every command waiting on one (-w) is let go.
+function watchServerCliPage(sender) {
+  if (serverCliPages.has(sender)) return;
+  serverCliPages.add(sender);
+  const release = () => serverCli.releaseAll().catch(() => {});
+  sender.on('did-navigate', release);
+  sender.once('destroyed', release);
+}
+const isId = (id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
+ipcMain.handle('server-cli:status', guard((_e, id) => {
+  if (!isId(id)) throw new Error('Which server?');
+  return serverCli.status(id);
+}));
+ipcMain.handle('server-cli:install', guard((_e, id) => {
+  if (!isId(id)) throw new Error('Which server?');
+  return serverCli.install(id);
+}));
+ipcMain.handle('server-cli:remove', guard((_e, id) => {
+  if (!isId(id)) throw new Error('Which server?');
+  return serverCli.remove(id);
+}));
+ipcMain.handle('server-cli:watch', guard((event, ids) => {
+  watchServerCliPage(event.sender);
+  serverCli.setEager(Array.isArray(ids) ? ids.filter(isId).slice(0, 50) : []);
+  return true;
+}));
+ipcMain.handle('server-cli:answer', guard((_e, question, result) => {
+  const r = result && typeof result === 'object' ? result : {};
+  serverCliQuestions.get(question)?.({
+    ok: r.ok !== false,
+    waiting: Boolean(r.waiting),
+    message: cleanNote(r.message),
+    notes: Array.isArray(r.notes) ? r.notes.slice(0, 10).map(cleanNote) : [],
+  });
+  return true;
+}));
+ipcMain.handle('server-cli:done', guard((_e, id, reqId) => {
+  if (!isId(id) || typeof reqId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(reqId)) return false;
+  return serverCli.done(id, reqId).then(() => true);
+}));
 
 ipcMain.handle('remote:connections', guard(() => remote.connections()));
 // What can be opened as a place (null for a kind that is not here), and starting a stopped
@@ -4165,12 +4221,15 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  // Commands waiting on Tinta (tinta -w) are let go while the connections are still there.
+  serverCli?.releaseAll().catch(() => {});
   captureWindow?.destroy();
   snipWindow?.destroy();
 });
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  serverCli?.stop();
   remote.disconnectAll();
   previewHost?.stop();
   if (clipSaveTimer) saveClips();

@@ -23,10 +23,10 @@ import { diskAvailable, diskReadOnly, openDiskFiles, recheckServerTabs, reloadDi
 import { convertEndings, eolChoices, EOL_NAMES, fileEolOf, keepEols, mixedWords, saveTarget, writeFormat } from './lineEndings.js';
 import { childOf, defaultEol, hereEol, newTextFile } from './newText.js';
 import { withEols } from './textBytes.js';
-import { connIcon, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
+import { connIcon, connLabel, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
 import { onServers, placeKinds, refreshPlaceKinds, refreshServers, server, servers, watchServers } from './servers.js';
 import { HostKeyDialog, PromptDialog, ServerDialog, SshImportDialog } from './ui/servers.js';
-import { activeTerminal, allTerminals, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, unsplitTerminals } from './terminals.js';
+import { activeTerminal, allTerminals, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, unsplitTerminals } from './terminals.js';
 import { parseRunCommands, quoteFor, runCommandFor, runLine, wslPath } from './runFile.js';
 import { detectFramework, firstMessageLine, FRAMEWORKS, looksLikeTestFile, parseOutput, parseReport, placeFailures, reportExt, summaryText, testAt, testCommand, testLanguage, testsInFile, testStates } from './testRun.js';
 import { TestsPanel } from './ui/tests.js';
@@ -50,6 +50,7 @@ import { minimapShown } from './minimapLayout.js';
 import { parentPath } from './folderPick.js';
 import { LanguageServersPanel, ReferencesPanel, RenameSymbolDialog, SetupServerDialog, WorkspaceEditDialog } from './ui/languageServers.js';
 import { BranchDialog, GitInitDialog, GitPanel } from './ui/gitPanel.js';
+import { ServerTintaDialog } from './ui/serverTinta.js';
 import { BlameCard } from './ui/blame.js';
 import { GitAssist } from './ui/gitAssist.js';
 import { FilesAssist } from './ui/filesAssist.js';
@@ -70,6 +71,7 @@ import { lastSyncText, mirror as mirrorById, onMirrors, watchMirrors as watchMir
 import { MirrorDeletesDialog, MirrorDialog, MirrorHistoryDialog, MirrorsDialog, TransferDialog } from './ui/mirrors.js';
 import { createMirrorActions } from './mirrorFlow.js';
 import { createTerminalLinkActions } from './terminalLinks.js';
+import { createServerCommand } from './serverCommand.js';
 import { onTransfers, watchTransfers } from './transfers.js';
 import { TransfersCard } from './ui/transfers.js';
 import { baseName, besideSettings, claudeText, folderLabel, inPlaceSettings, isImageName, isWithin, openPlacement, opensHere, pushRecent, remapPath, samePath, upOf, withCurrent } from './folders.js';
@@ -1199,9 +1201,10 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
        * Folders' list places one; a file opens (at `line`:`column`) and its folder shows with the
        * file picked: in the folder shown that holds it (a project open already stays as it is),
        * else placed like a folder (beside for another drive, else in place). A name not there yet
-       * (`create`) opens as an empty tab that saving makes; `missing`: nor its folder.
+       * (`create`) opens as an empty tab that saving makes; `missing`: nor its folder. `folders`
+       * false (a server's tinta command: the terminal there is where you are): Folders stays as it is.
        */
-      async openFromCommand({ path, dir, folder, line, column, create, missing }) {
+      async openFromCommand({ path, dir, folder, line, column, create, missing }, { folders = true } = {}) {
         if (missing) return toast(`Not found: ${path}`, { kind: 'error', timeout: 8000 });
         if (dir) return actions.showFolderPlaced(path);
         if (create) {
@@ -1214,6 +1217,7 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
           } else store.open(diskKey(path));
           setView('editor');
         } else if (await actions.openDiskPath(path, { line, column })) return;
+        if (!folders) return;
         const s = getSettings();
         const holder = withCurrent(s.folderSections, s.folder).filter((p) => isWithin(path, p)).sort((a, b) => b.length - a.length)[0];
         actions.showFolderPlaced(holder ?? folder);
@@ -4348,6 +4352,52 @@ export function App() {
   Object.assign(actions, createMirrorActions({ actions, setDialog, flush: () => hostRef.current?.flushAll(), runInFolders }));
   // A path clicked in a terminal: opened where it is, its folder in Folders (terminalLinks.js).
   Object.assign(actions, createTerminalLinkActions({ actions }));
+  // ---- The tinta command on SSH servers (0.57; serverCommand.js, electron/serverCli.cjs) ----
+  const serverCommandRef = useRef(null);
+  const serverCommand = (serverCommandRef.current ??= createServerCommand({ actions, store }));
+  actions.focusText = () => setTimeout(() => hostRef.current?.focus(), 90);
+  actions.openTab = (key) => store.open(key);
+  actions.serverTerminals = (id) => serverCommand.terminalsOn(id);
+  /** A line typed into a terminal on that server (the dialog's Type it in the terminal), which takes the keys. */
+  actions.typeInServerTerminal = (s, text) => {
+    if (!s) return;
+    if (s.host !== PANEL) store.open(`c:${s.host}`);
+    setActiveTerminal(s);
+    typeInTerminal(s, text);
+    setTimeout(() => focusTerminal(s), 80);
+  };
+  /** The dialog for a server's tinta command: `id`, else the server of the terminal, the open file or the folder in use (else it asks which). */
+  actions.serverTinta = async (id = null) => {
+    if (!window.desktop?.serverCli) return toast('The tinta command on servers works in the desktop app.');
+    const active = store.session.active ?? '';
+    const at = id ?? (await serverCommand.serverInContext({ diskPath: active.startsWith('d:') ? active.slice(2) : '', folder: getSettings().folder ?? '' }));
+    setDialog({ type: 'serverTinta', id: at });
+  };
+  /** A terminal on an SSH server: its menus offer the tinta command there. */
+  actions.serverTintaItems = (s) => {
+    const id = window.desktop?.serverCli ? serverCommand.serverNow(s) : null;
+    const conn = id && server(id);
+    return conn ? [{ label: `The tinta command on ${connLabel(conn)}…`, icon: 'terminal', hint: 'tinta file there opens it here', run: () => actions.serverTinta(id) }] : [];
+  };
+  useEffect(() => {
+    const cli = window.desktop?.serverCli;
+    if (!cli) return undefined;
+    // A server's tinta asks: its files open, and the command hears how it went.
+    const offRequest = cli.onRequest(async (q) => {
+      let result;
+      try {
+        result = await serverCommand.open(q);
+      } catch (err) {
+        result = { ok: false, message: ipcMessage(err) };
+      }
+      cli.answer(q.question, result).catch(() => {});
+    });
+    const offTerminals = onTerminals(() => serverCommand.watchTerminals());
+    const offServers = onServers(() => serverCommand.watchTerminals());
+    const offStore = store.subscribe((reason) => reason === 'session' && serverCommand.tabsChanged());
+    serverCommand.watchTerminals();
+    return () => (offRequest(), offTerminals(), offServers(), offStore());
+  }, []);
   // A tab with conflict blocks shows: its bars learn what Git is doing; the last block gone offers Mark resolved.
   useEffect(() => {
     if (cursor?.key && cursor.conflicts > 0) actions.lookUpConflicts(cursor.key);
@@ -6158,6 +6208,7 @@ export function App() {
       'git-file-history': () => actions.fileHistory(),
       'git-panel': () => actions.toggleGit(),
       'git-init': () => actions.gitInit(),
+      'server-tinta': () => actions.serverTinta(),
       dockerize: () => actions.dockerize(),
       'archive-extract': () => actions.inFolders('extract'),
       'mirror-upload': () => actions.mirrorCommand('upload'),
@@ -6516,6 +6567,7 @@ export function App() {
       roots=${folderRoots(settings)} hidden=${Boolean(settings.showHidden)} projects=${projects} plainIcons=${settings.fileIcons === false}
       onSymbol=${(entry) => actions.revealSymbol(entry)} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'gitInit' && html`<${GitInitDialog} dir=${dialog.dir} actions=${actions} onClose=${() => setDialog(null)} />`}
+    ${dialog?.type === 'serverTinta' && html`<${ServerTintaDialog} id=${dialog.id} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'dockerize' && html`<${DockerizeDialog} dir=${dialog.dir} fromFile=${Boolean(dialog.fromFile)} canAsk=${askReady()} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'compareFolder' && html`<${CompareFolderDialog} other=${dialog.other} side=${dialog.side} panes=${dialog.panes} openServer=${dialog.openServer} onPick=${dialog.onPick} actions=${actions} onClose=${() => setDialog(null)}
       onNewServer=${() => actions.editServer({}, { back: { ...dialog, openServer: '' }, onSaved: (conn) => setDialog({ ...dialog, openServer: conn.id }) })} />`}

@@ -6,9 +6,10 @@ const TONE_ICON = { ok: 'check', warn: 'alert' };
 
 /**
  * Settings → Desktop: the tinta command (electron/cliCommand.cjs, through window.desktop.cli): what
- * it does, where it stands (cli:status: { state, tone, text, install, remove }), Install / Remove.
+ * it does, where it stands (cli:status: { state, tone, text, install, remove }), Install / Remove;
+ * and the one for SSH servers (0.57: actions.serverTinta).
  */
-export function TintaCommandSection() {
+export function TintaCommandSection({ actions = null } = {}) {
   const cli = window.desktop?.cli;
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState('');
@@ -35,5 +36,8 @@ export function TintaCommandSection() {
     html`<div class="card-actions">
       ${status.install && html`<button type="button" class="btn sm" disabled=${Boolean(busy)} onClick=${() => run('install')}><${Icon} name="terminal" size=${15} />${busy === 'install' ? 'Installing…' : status.install}</button>`}
       ${status.remove && html`<button type="button" class="btn sm" disabled=${Boolean(busy)} onClick=${() => run('remove')}>${busy === 'remove' ? 'Removing…' : 'Remove'}</button>`}
-    </div>`}`;
+    </div>`}
+    ${window.desktop?.serverCli && actions?.serverTinta &&
+    html`<p class="muted small">On an SSH server too (Linux, macOS, Windows): set it up there, and <code>tinta notes.txt</code> typed in a terminal on it opens the server’s file here.</p>
+      <div class="card-actions"><button type="button" class="btn sm" onClick=${() => actions.serverTinta()}><${Icon} name="server" size=${15} />On a server…</button></div>`}`;
 }

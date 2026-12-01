@@ -463,6 +463,22 @@ contextBridge.exposeInMainWorld('desktop', {
     install: () => ipcRenderer.invoke('cli:install'),
     remove: () => ipcRenderer.invoke('cli:remove'),
   },
+  // The tinta command on SSH servers (0.57): set up there, and what a server's `tinta` asks to open
+  // ({ question, id, name, reqId, items, wait } → answer(question, { ok, waiting, notes, message })).
+  serverCli: {
+    status: (id) => ipcRenderer.invoke('server-cli:status', id),
+    install: (id) => ipcRenderer.invoke('server-cli:install', id),
+    remove: (id) => ipcRenderer.invoke('server-cli:remove', id),
+    // The servers this page's terminals are on (theirs, or an ssh login's).
+    watch: (ids) => ipcRenderer.invoke('server-cli:watch', ids),
+    answer: (question, result) => ipcRenderer.invoke('server-cli:answer', question, result),
+    done: (id, reqId) => ipcRenderer.invoke('server-cli:done', id, reqId),
+    onRequest(callback) {
+      const listener = (_event, info) => callback(info);
+      ipcRenderer.on('server-cli:request', listener);
+      return () => ipcRenderer.removeListener('server-cli:request', listener);
+    },
+  },
   capture: {
     open: () => ipcRenderer.invoke('capture:open'),
     take: () => ipcRenderer.invoke('capture:take'),

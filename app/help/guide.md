@@ -46,6 +46,8 @@ Relative names are read from the folder you typed them in. A file or folder give
 
 The scripts name this copy of Tinta. When it moves (a portable exe or an AppImage put somewhere else), Tinta writes them again when it starts; when another copy that is still there wrote them, Settings says so, with **Use this copy**. A `tinta` that is not Tinta's is left alone.
 
+On a server you reach over SSH, a `tinta` there opens its files here too: see [The tinta command on a server](#the-tinta-command-on-a-server-ssh).
+
 ### Android: the app
 
 The editor as an Android app, with what a web page cannot do: **Open with** from other apps, **Folders** on the phone, **servers** and **terminals**. For Android 7 and later on 64-bit phones (nearly all from the last ten years).
@@ -1074,6 +1076,26 @@ Working there:
 - `` Ctrl+` `` again (or ⌄) hides the panel; the shells keep running. When one ends (`exit`), `Enter` starts it again. **×** on a tab closes that shell.
 - FTP servers have no terminal.
 
+### The tinta command on a server (SSH)
+
+On a server you reach over SSH (Linux, macOS, the BSDs, Windows), `tinta notes.txt` typed in a terminal **there** opens the server's file **here**, in a tab saved over the same connection: edit it with everything Tinta has instead of nano or vi, without a desktop on the server. Like VS Code's `code` in its remote terminals.
+
+**Set it up** once per server: a server's ⋯ in Folders (or its header) → **The tinta command on this server…**, a terminal on it → right-click → **The tinta command on …**, **Settings → Desktop → On a server…**, or *The tinta command on a server* in Ctrl+Shift+P. **Set it up there** writes a small script into `~/.tinta` on the server and puts `~/.tinta/bin` on your PATH there:
+- **Linux, macOS, BSD**: a small `tinta` in `~/.local/bin` or `~/bin` when your login shell's PATH has one of them (it works at once), else a line that reads `~/.tinta/env` in your shell's start file (`~/.bashrc` and `~/.profile` for bash, `~/.zshenv`, fish's `conf.d`, `~/.cshrc`). New terminals there have it; in one open already, run the line the dialog shows (`. ~/.tinta/env`), or **Type it in the terminal**.
+- **Windows** (OpenSSH, Server 2016 and later): `tinta.cmd` and a PowerShell script in `%USERPROFILE%\.tinta`, and `%USERPROFILE%\.tinta\bin` added to your user Path. New connections have it; in one open already, the dialog gives the line for PowerShell (`$env:Path += ";$HOME\.tinta\bin"`) and for cmd.
+
+The dialog says whether a new terminal there finds it, offers **Update it** when this Tinta has a newer one, and **Remove…** takes all of it off (the scripts, `~/.tinta`, the line or the Path entry it added).
+
+| Type on the server | What happens here |
+| --- | --- |
+| `tinta notes.txt` | It opens as a tab, and the text has the keys. Close the tab (Ctrl+W) and the terminal you typed in has them again. |
+| `tinta app.conf:42` | At line 42 (`:42:5` at column 5). |
+| `tinta new.md` | A new file, made on the server when you **Save** it. |
+| `tinta .` | The folder shows in Folders. |
+| `tinta -w file` | It waits until you close the tab: for `git commit`, `crontab -e` or anything that runs an editor (`git config --global core.editor "tinta -w"`, or `EDITOR="tinta -w"`). Ctrl+C stops waiting. |
+
+It works while Tinta is open on your computer and connected to that server: in Tinta's own terminals on it; after `ssh server` typed in a Tinta terminal, when the login matches a saved server connection (Tinta connects by itself when it can sign in without asking: the host key known, and a key, the agent or a saved password); and in any other terminal (Windows Terminal, PuTTY) while Tinta is connected to it, with Folders or a tab on it. When Tinta does not answer within 10 seconds, the command says so. It opens files on that same server only, as the user you connect with: `sudo` or another user's terminal is not seen.
+
 ### Git on a server
 
 A folder in a Git repository on an SFTP server (Linux or macOS), or in a Docker container or WSL distribution, gets the same Git as one on this computer: its branch and changed files in Folders, the bar of changed lines and **Compare with the last commit** for its files, **Stage this change**, the status bar's branch, the **Git panel** (stage, commit, fetch, pull, push, branches, stash), **Make it a Git repository…** and **Git with the model**.
@@ -1268,6 +1290,8 @@ Settings → **Keys** (also **Help → Keys…** on the desktop, or **Keys** in 
 - **Obtainium says the app cannot be updated ("signatures do not match")**: an APK built elsewhere (or a test build) is installed. Uninstall Tinta and install it again from Obtainium (sync with GitHub first, or your files on the phone go with it).
 - **Android app: Open a folder does nothing**: it needs **All files access**. Allow it in Android's settings (Apps → Tinta → Permissions, or the screen it opened), come back and tap **Open a folder…** again.
 - **Git in the editor says "Permission denied (publickey)" but `ssh -T` works in PowerShell (Windows)**: Git for Windows uses its own ssh, which does not see Windows' ssh-agent where your key is loaded. Tell Git to use Windows' ssh: `git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe`, then Pull again. Before 0.52 the editor's Fetch, Pull and Push did not follow that setting (they always ran Git's own ssh): update, or set a user environment variable `GIT_SSH_COMMAND` = `C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes` and open the editor again.
+- **`tinta` on a server says "Tinta did not answer"**: Tinta must be open on your computer and connected to that server (a terminal, Folders or a tab on it). After `ssh` in a Tinta terminal it connects by itself only when it can sign in without asking: connect it once from Folders (to trust its host key, or save its password). As `root` through `sudo`, the request goes to root's home, which Tinta (connected as you) does not look at: run `tinta` as yourself.
+- **`tinta` on a server: "command not found"**: in a terminal opened before it was set up, run the line its dialog shows (`. ~/.tinta/env`, or on Windows `$env:Path += ";$HOME\.tinta\bin"`), or open a new terminal. If a new one still does not find it, open the dialog again: it says what a new terminal there finds.
 - **Git or another editor says a file "was CRLF" or "needs converting"**: it was made with other line endings than the rest. Click the line endings in the status bar to convert it, or right-click its folder in Folders → **Line endings**. To have new files made one way everywhere, set **Settings → Editor → Line endings of new files**, or put `end_of_line = crlf` (or `lf`) in the project's `.editorconfig`.
 - **A .drawio file opens as XML, with "The diagram editor (draw.io) is not in this build"**: the app was built without it (it is fetched when the app is built: `npm run drawio`). Official builds have it; **As text** still edits the XML.
 - **A picture in a draw.io diagram shows a placeholder**: it points to the web, and diagrams here never go online. Put the picture itself in the diagram instead: copy it and paste it into the diagram (or drop its file there).

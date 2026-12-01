@@ -636,6 +636,16 @@ function install() {
       remove: (root, rels) => nodeInvoke('compare:remove', root, rels),
     },
     remote: remoteBridge(),
+    // The tinta command on SSH servers (as on the desktop: what a server's tinta asks the phone to open).
+    serverCli: {
+      status: (id) => nodeInvoke('server-cli:status', id),
+      install: (id) => nodeInvoke('server-cli:install', id),
+      remove: (id) => nodeInvoke('server-cli:remove', id),
+      watch: (ids) => nodeInvoke('server-cli:watch', ids),
+      answer: (question, result) => nodeInvoke('server-cli:answer', question, result),
+      done: (id, reqId) => nodeInvoke('server-cli:done', id, reqId),
+      onRequest: (cb) => nodeOn('server-cli:request', cb),
+    },
     mirrors: {
       list: () => nodeInvoke('mirror:list'),
       pickLocal: (suggested) => nodeInvoke('mirror:pick-local', suggested),

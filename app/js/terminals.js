@@ -91,6 +91,11 @@ export const terminalShown = (s) => Boolean(s) && shown(tabsOf(s.host), s.key);
 export const focusedTerminal = () => (lastFocused && sessions.includes(lastFocused) ? lastFocused : activeTerminal());
 /** The folder a terminal is in now: the one its shell last said, else the one it was opened in. */
 export const terminalFolder = (s) => s?.cwdNow || s?.cwd || '';
+/** The ssh login running in a terminal now (sshCommand.js loginCommand's), or null. */
+export const runningLogin = (s) => {
+  const last = s?.logins?.at(-1);
+  return last && !last.end && !s.exited ? last.login : null;
+};
 /** The shells on this computer ({ id, label, kind }), the default first; [] when they cannot be listed. */
 export const localShells = () => bridge()?.shells?.().catch(() => []) ?? Promise.resolve([]);
 export function onTerminals(callback) {

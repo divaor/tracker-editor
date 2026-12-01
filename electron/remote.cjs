@@ -432,8 +432,15 @@ class SftpSession {
    * goes to its stdin; `onStderr(chunk)` sees its error output as it comes. Past `timeout` ms it is
    * stopped (an error with `timedOut`); a connection that goes away meanwhile rejects with `lost`.
    */
-  async runArgs(script, args = [], { input = null, timeout = 30000, onStderr = null, maxOut = 256 * 1024 * 1024 } = {}) {
-    const command = places.bootCommand(script, args);
+  async runArgs(script, args = [], opts = {}) {
+    return this.runCommand(places.bootCommand(script, args), opts);
+  }
+
+  /**
+   * A command line run on the server as its login shell runs one (runArgs's, or a fixed PowerShell
+   * command for a Windows server: serverCli.cjs): { code, stdout, stderr } (Buffers), as runArgs.
+   */
+  async runCommand(command, { input = null, timeout = 30000, onStderr = null, maxOut = 256 * 1024 * 1024 } = {}) {
     if (command.length > MAX_EXEC_COMMAND) throw new Error('That command is too long to send to the server.');
     return this.execSlot(
       () =>
@@ -1108,10 +1115,12 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
     };
   }
 
-  async function open(conn, { probe = false, depth = 0 } = {}) {
+  // `quiet` (serverCli.cjs: a login typed in a terminal to a server with the tinta command): no one is
+  // asked anything, so a host key not known yet or a password not saved makes it fail.
+  async function open(conn, { probe = false, depth = 0, quiet = false } = {}) {
     const secret = (kind) => (probe && conn.draftSecrets?.[kind] !== undefined ? conn.draftSecrets[kind] : secrets.get(conn.id, kind));
     // Questions for the person (a password not saved, a one-time code); a test from the dialog does not save answers.
-    const ask = (question) => askPrompt({ id: conn.id, name: conn.name, ...question, canRemember: !probe && (question.canRemember ?? true) });
+    const ask = quiet ? async () => undefined : (question) => askPrompt({ id: conn.id, name: conn.name, ...question, canRemember: !probe && (question.canRemember ?? true) });
     const remember = (kind, value) => {
       if (!probe && typeof value === 'string' && value) secrets.set(conn.id, kind, value);
     };
@@ -1120,7 +1129,7 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
       if (!conn.jump) return null;
       if (depth > 4) throw new Error('Too many jump hosts in a row.');
       const jump = find(conn.jump);
-      const via = await session(conn.jump, { depth: depth + 1 });
+      const via = await session(conn.jump, { depth: depth + 1, quiet });
       if (!(via instanceof SftpSession)) throw new Error(`${jump.name} is not an SFTP server, so it cannot be a jump host.`);
       return via.forward(conn.host, conn.port).catch((err) => {
         throw new Error(`${jump.name} could not reach ${conn.host}:${conn.port} (${err.message}).`);
@@ -1130,6 +1139,7 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
     const verifyHost = async (fingerprint) => {
       const known = data.knownHosts[hostKey];
       if (known === fingerprint) return true;
+      if (quiet) return false;
       const ok = await askHostKey({ id: conn.id, name: conn.name, host: conn.host, port: conn.port, fingerprint, previous: known ?? '' });
       if (ok) {
         data.knownHosts[hostKey] = fingerprint;
@@ -1168,15 +1178,18 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
     onStatus({ id, state: 'disconnected', error: '' });
   }
 
-  /** The open session of a server, connecting when needed (one attempt at a time). */
-  async function session(id, { depth = 0 } = {}) {
+  /**
+   * The open session of a server, connecting when needed (one attempt at a time). `quiet`: asking
+   * no one (open's), and a failure leaves it disconnected without an error to show.
+   */
+  async function session(id, { depth = 0, quiet = false } = {}) {
     checkAlive(id);
     const l = live.get(id);
     if (l?.session && l.state === 'connected') return l.session;
     if (l?.opening) return l.opening;
     const conn = find(id);
     setState(id, 'connecting');
-    const opening = open(conn, { depth }).then(
+    const opening = open(conn, { depth, quiet }).then(
       (s) => {
         // Disconnected (or changed) while it was connecting: this one is not used.
         if (live.get(id)?.opening !== opening) {
@@ -1190,8 +1203,10 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
       },
       (err) => {
         if (live.get(id)?.opening === opening) {
-          live.set(id, { state: 'error', error: err.message });
-          onStatus({ id, state: 'error', error: err.message });
+          const state = quiet ? 'disconnected' : 'error';
+          const error = quiet ? '' : err.message;
+          live.set(id, { state, error });
+          onStatus({ id, state, error });
         }
         throw err;
       },
@@ -1469,6 +1484,34 @@ function createRemote({ store, secrets, askHostKey, askPrompt = async () => unde
       } catch {
         return false;
       }
+    },
+
+    // ---- The tinta command on SSH servers (serverCli.cjs) ----
+    /**
+     * An SSH (SFTP) server's session: its files and commands for the tinta command. Not connected:
+     * `offline` unless `connect`; `quiet` connects only without asking anyone, and only when it can
+     * (its host key known, and a key, the agent or a saved password to sign in with).
+     */
+    async sshSession(id, { connect = true, quiet = false } = {}) {
+      const conn = find(id);
+      if (conn.protocol !== 'sftp') throw Object.assign(new Error(`${conn.name} is not an SSH server.`), { unusable: true });
+      if (!api.isConnected(id)) {
+        if (!connect) throw Object.assign(new Error(`${conn.name} is not connected.`), { offline: true });
+        if (quiet && !api.signsInQuietly(id)) throw Object.assign(new Error(`${conn.name} needs a question answered to connect.`), { offline: true });
+      }
+      try {
+        return await session(id, { quiet });
+      } catch (err) {
+        throw Object.assign(friendlyError(err, conn), { offline: true });
+      }
+    },
+    /** Whether a server can connect without asking anything: its host key known, and a key, the agent or a saved password (jump hosts too). */
+    signsInQuietly(id, depth = 0) {
+      const conn = data.connections.find((c) => c.id === id);
+      if (!conn || conn.protocol !== 'sftp' || depth > 4) return false;
+      if (!data.knownHosts[`[${conn.host}]:${conn.port}`]) return false;
+      if (conn.auth === 'password' && !secrets.get(conn.id, 'password')) return false;
+      return !conn.jump || api.isConnected(conn.jump) || api.signsInQuietly(conn.jump, depth + 1);
     },
 
     // ---- Language servers (lsp.cjs, lspRemote.cjs): on SSH servers that are not Windows, and in places ----

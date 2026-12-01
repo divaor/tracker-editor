@@ -22,7 +22,7 @@ const withFolders = () => getSettings().terminalLinkFolders !== false;
 // ~/.ssh/config's hosts (desktop): read once a while, for matching a login to a saved server.
 let sshHosts = null;
 let sshHostsAt = 0;
-async function configHosts() {
+export async function configHosts() {
   if (!window.desktop?.remote?.sshConfig || isAndroidApp()) return [];
   if (sshHosts && Date.now() - sshHostsAt < 30_000) return sshHosts;
   const config = await window.desktop.remote.sshConfig().catch(() => null);

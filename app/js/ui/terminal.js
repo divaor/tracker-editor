@@ -341,6 +341,7 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
       // To a Terminals tab (a new one, or one open), or back to the panel: its shell keeps running.
       ...(actions.terminalMoveItems?.(s) ?? []),
       ...sizeItems(s),
+      ...(actions.serverTintaItems?.(s) ?? []),
       { separator: true },
       { label: 'Close (ends the shell)', icon: 'x', danger: true, run: () => closeTerminal(s) },
       list.length > 1 && { label: 'Close the others', icon: 'x', run: () => list.filter((x) => x !== s).forEach(closeTerminal) },
@@ -352,6 +353,7 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
     { label: 'Ask the model about the error', icon: 'sparkle', run: () => (setActiveTerminal(s), actions.explainTerminalError(s)) },
     { label: 'Clear', icon: 'eraser', run: () => clearTerminal(s) },
     ...sizeItems(s),
+    ...(actions.serverTintaItems?.(s) ?? []),
     { separator: true },
     { label: 'Rename…', icon: 'edit', run: () => rename(s) },
     split && { label: 'One terminal again (this one)', icon: 'terminal', run: () => unsplitTerminals(s) },
