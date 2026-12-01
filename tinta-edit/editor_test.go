@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -218,7 +219,7 @@ func TestInPlaceKeepsTheFileItself(t *testing.T) {
 	if disk(t, link) != "ba\n" {
 		t.Fatalf("the hard link has %q", disk(t, link))
 	}
-	if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 {
+	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Fatalf("mode %v", st.Mode().Perm())
 	}
 	entries, _ := os.ReadDir(filepath.Dir(p))
