@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CONPTY_BUILD, keepsFirstSize, loginCommand, loginLabel, programName, serverDraftOf, shellWords } from '../app/js/sshCommand.js';
+import { CONPTY_BUILD, keepsFirstSize, looksLaidOutElsewhere, loginCommand, loginLabel, programName, serverDraftOf, shellWords } from '../app/js/sshCommand.js';
 
 test('a command line in words, as each shell splits it; more than one plain command is none', () => {
   assert.deepEqual(shellWords('ssh  ana@192.0.2.181'), ['ssh', 'ana@192.0.2.181']);
@@ -97,4 +97,28 @@ test('keepsFirstSize: Windows servers before ConPTY say so in their first lines'
   assert.equal(keepsFirstSize('PowerShell 7.4.6\r\nPS C:\\>'), null);
   assert.equal(keepsFirstSize('Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-49-generic x86_64)\r\nana@web-1:~$'), null);
   assert.equal(keepsFirstSize(''), null);
+});
+
+test('looksLaidOutElsewhere: the line printed again at each key, or rows run together at the server width', () => {
+  // The same prompt at the start of four rows with no Enter typed between: shown again at each key.
+  const repeated = ['PS D:\\apps\\site> git sta', 'PS D:\\apps\\site> git stat', 'PS D:\\apps\\site> git statu', 'PS D:\\apps\\site> git status'];
+  assert.deepEqual(looksLaidOutElsewhere(repeated), { repeats: 4 });
+  // A long line wrapped by the terminal: its copies start rows, the rest of each does not.
+  assert.deepEqual(looksLaidOutElsewhere(['PS C:\\Users\\ana> Get-ChildItem -Recurse -Filter *.log', '| Sort-Object Length', 'PS C:\\Users\\ana> Get-ChildItem -Recurse -Filter *.log ', '| Sort-Object Length -', 'PS C:\\Users\\ana> x', 'PS C:\\Users\\ana> xy']), { repeats: 4 });
+  // cmd's prompt, a share's, PowerShell's provider path.
+  assert.ok(looksLaidOutElsewhere(Array(4).fill('C:\\inetpub>dir')));
+  assert.ok(looksLaidOutElsewhere(Array(4).fill('PS \\\\files\\share\\docs> ')));
+  assert.ok(looksLaidOutElsewhere(Array(4).fill('PS Microsoft.PowerShell.Core\\FileSystem::\\\\files\\share> ')));
+  // What a working terminal shows after an Enter: the line typed, its output, a new prompt.
+  assert.equal(looksLaidOutElsewhere(['PS C:\\> dir', '', '    Directory: C:\\', '', 'Mode   LastWriteTime   Length Name', 'd----  1/2/2026  inetpub', 'PS C:\\> ']), null);
+  // Different prompts (cd between) do not add up; Linux prompts are not Windows ones.
+  assert.equal(looksLaidOutElsewhere(['PS C:\\a> cd b', 'PS C:\\a\\b> cd c', 'PS C:\\a\\b\\c> cd d', 'PS C:\\a\\b\\c\\d>']), null);
+  assert.equal(looksLaidOutElsewhere(Array(6).fill('ana@web-1:~$ ls')), null);
+  // Rows run together: the server writes 80 columns a row and the terminal is wider, so the next
+  // prompt starts at column 80 of the same row. Only at the server's width (or a multiple).
+  const row = `${'d----   1/2/2026  inetpub'.padEnd(80)}PS C:\\> `;
+  assert.deepEqual(looksLaidOutElsewhere([row], { cols: 80 }), { runsTogether: 80 });
+  assert.equal(looksLaidOutElsewhere([row], { cols: 100 }), null);
+  assert.equal(looksLaidOutElsewhere([row]), null, 'width not known');
+  assert.equal(looksLaidOutElsewhere(['echo PS C:\\> done']), null);
 });

@@ -1771,6 +1771,27 @@ ipcMain.handle('folder:existing', guard(async (_e, dir, names) => {
   const taken = await takenNames(dir);
   return names.filter((n) => typeof n === 'string' && n && !/[\\/]/.test(n) && taken.has(n));
 }));
+// What a name already there is next to the one coming in (0.59, the Already there dialog): for each
+// source whose name is taken in `dir`, { name, source, target, kind: 'same' | 'differs' | 'folder'
+// (both folders) | 'kind' (a file and a folder) | 'unknown' (not read: too large, unreadable),
+// sizes: [there, coming] }. Files of the same size are compared byte for byte (SAME_MAX each, 64 MB
+// in all); only these words go back, never the bytes. Sources and the folder are checked as a copy
+// checks them.
+const entryAt = async (p) => {
+  if (isRemote(p)) return remote.entry(p).catch(() => null);
+  try {
+    const st = fs.statSync(p);
+    return { dir: st.isDirectory(), size: st.size };
+  } catch {
+    return null;
+  }
+};
+ipcMain.handle('folder:existing-compare', guard(async (_e, dir, paths) => {
+  if (!Array.isArray(paths) || paths.length > 500) throw new Error('Nothing to check.');
+  if (!isRemote(dir)) checkDir(dir);
+  for (const p of paths) if (typeof p === 'string' && p && !isRemote(p)) checkFile(p);
+  return folderCompare.existingRows(paths, dir, { entryAt, childOf, nameOf, same: (a, b) => folderCompare.sameFiles(a, b, { remote, isRemote }) });
+}));
 ipcMain.handle('folder:move', guard(async (_e, paths, dir, opts = {}) => {
   checkList(paths);
   // Everything is checked before anything changes.

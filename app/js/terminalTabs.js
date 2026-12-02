@@ -222,3 +222,20 @@ export function withVariable(vars, v, { at = Date.now(), nocase = false } = {}) 
 
 /** Whether OSC 633's data says a command starts ("C"; "E;…" comes just before it). */
 export const commandStarted = (data) => data === 'C';
+
+/**
+ * Whether a right-click on a terminal copies or pastes (setting terminalRightClick: 'paste', 'menu';
+ * unset: paste on Windows, as Windows Terminal and the console do, the menu elsewhere).
+ */
+export const rightClickPastes = (setting, platform) => (setting === 'paste' || setting === 'menu' ? setting === 'paste' : platform === 'win32');
+
+/**
+ * What a right-click on a terminal does: 'copy' (text is selected: it is copied and let go),
+ * 'paste', or 'menu' (the terminal's menu): always with Shift held, on a touch screen (a long
+ * press), and while a program in it takes the mouse itself (`appMouse`), unless that is the tmux
+ * Tinta keeps the terminal in (`tmux`: its mouse is on for the wheel).
+ */
+export function rightClickDoes({ pastes = false, shift = false, touch = false, selected = false, appMouse = false, tmux = false } = {}) {
+  if (!pastes || shift || touch || (appMouse && !tmux)) return 'menu';
+  return selected ? 'copy' : 'paste';
+}

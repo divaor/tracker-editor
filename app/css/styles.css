@@ -3288,6 +3288,155 @@ button.folder-col:hover {
   padding-left: 20px;
 }
 
+/* Already there (0.59): each name's state next to the one coming in, and its lines on request. */
+.modal.exists-dialog.showing-lines {
+  width: min(780px, calc(100vw - 2 * var(--overlay-gap, 12px)));
+}
+
+.exists-one,
+.exists-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.exists-one {
+  margin: -2px 0 10px;
+}
+
+.exists-list {
+  max-height: min(46vh, 420px);
+  margin: 0 0 10px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.exists-list > li {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.exists-file {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exists-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.exists-state.ok {
+  background: color-mix(in srgb, var(--done) 16%, transparent);
+  color: var(--done);
+}
+
+.exists-state.warn {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+
+.exists-detail {
+  min-width: 0;
+}
+
+.exists-toggle {
+  margin-left: auto;
+}
+
+.exists-lines {
+  margin: 6px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.exists-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.exists-legend .btn {
+  margin-left: auto;
+}
+
+.exists-legend .el-del {
+  color: var(--danger);
+}
+
+.exists-legend .el-add {
+  color: var(--done);
+}
+
+.exists-diff {
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.el-row {
+  display: grid;
+  grid-template-columns: 3.2em 3.2em 1.4em max-content;
+  min-width: 100%;
+  white-space: pre;
+}
+
+.el-no {
+  padding-right: 6px;
+  color: var(--text-3);
+  text-align: right;
+  user-select: none;
+}
+
+.el-mark {
+  color: var(--text-3);
+  text-align: center;
+  user-select: none;
+}
+
+.el-del {
+  background: var(--diff-old-line);
+}
+
+.el-add {
+  background: var(--diff-insert-line);
+}
+
+.el-row.el-gap {
+  display: block;
+  padding: 2px 10px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--sans, inherit);
+  font-size: 12px;
+}
+
+.exists-lines-note {
+  margin: 4px 0 8px;
+}
+
 /* Line endings: what saving asks, and converting the files of a folder. */
 .eol-dialog .modal-foot {
   flex-wrap: wrap;
@@ -6782,6 +6931,35 @@ mark {
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+
+/* Submenus (0.59, ui/menu.js): a row with ▸ opens one beside it (on touch screens and narrow
+   windows, in the menu's own place with a Back row). Both lists sit in .menu-root, so a press in
+   either is inside the menu. */
+.menu-root {
+  display: contents;
+}
+
+.menu.submenu {
+  z-index: 71;
+}
+
+.menu-item.has-sub > svg:last-child {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.menu-item.sub-open:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.menu-item.menu-back {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.menu-path {
+  color: var(--text-3);
 }
 
 /* Folders' list of places (ui/folderMenu.js, 0.54): a filter, then sections under colored heads

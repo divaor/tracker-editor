@@ -10,7 +10,7 @@ import { Icon } from './icons.js';
 import { serverLabel, whereLabel } from '../lspTools.js';
 import { dictationSupported } from './dictation.js';
 import { canDragOut, draggedTab, dropped, isOwnDrop, onDragOutEnd, startDragOut } from '../dragOut.js';
-import { Menu, MenuButton } from './menu.js';
+import { Menu, MenuButton, submenu } from './menu.js';
 import { connDetail, connIcon, connLabel, contentPlace, hasShell, isContentPath, isPlace, isRemotePath, kindHint, KINDS, kindOfKey, protocolName, remoteAddress, remoteParts, whereState } from '../where.js';
 import { diskReadOnly } from '../diskTabs.js';
 import { documentLabel } from '../docTypes.js';
@@ -247,25 +247,34 @@ export function TabBar({ session, projects, settings, actions }) {
     // A file locked with a password: Lock now and its options (or Lock with a password… for a plain one).
     const lockItems = isCompare ? [] : (actions.lockItems?.(key) ?? []);
     const locked = !isCompare && Boolean(actions.isLockedTab?.(key));
+    const k = parseKey(key);
+    const disk = k?.kind === 'disk' ? k.path : null;
+    // 0.59: the few things used most, the rest in submenus (Panes, Compare, the mirror, More, Tab groups).
     return [
       { label: isPinned ? 'Unpin' : 'Pin', icon: 'pin', run: () => store.pin(key, !isPinned) },
       ...lockItems,
-      isCompare && store.compare(parseKey(key).id)?.mode !== 'terminals' && { label: 'Save this comparison…', icon: 'star', disabled: !actions.canSaveCompare(key), run: () => actions.saveCompare(key) },
-      isCompare && store.compare(parseKey(key).id)?.mode === 'terminals' && { label: 'Save this session as…', icon: 'star', hint: 'Its terminals, folders, names and layout', run: () => actions.saveTerminalSession(parseKey(key).id) },
-      ...(!isCompare && !narrowScreen() ? paneItems(key) : []),
-      !isCompare && parseKey(key)?.kind !== 'disk' && { label: 'History', icon: 'history', run: () => (actions.showInMain(key), actions.showHistory()) },
-      parseKey(key)?.kind === 'disk' && actions.gitWorksAt?.(parseKey(key).path) && { label: 'History (Git)', icon: 'history', hint: 'Its commits, through its renames', run: () => actions.fileHistory(parseKey(key).path) },
-      !isCompare && !locked && { label: 'Compare with…', icon: 'columns', run: () => (actions.showInMain(key), actions.compareWith()) },
-      !isCompare && !locked && { label: 'Compare with clipboard', icon: 'copy', run: () => (actions.showInMain(key), actions.compareWithClipboard()) },
+      isCompare && store.compare(k.id)?.mode !== 'terminals' && { label: 'Save this comparison…', icon: 'star', disabled: !actions.canSaveCompare(key), run: () => actions.saveCompare(key) },
+      isCompare && store.compare(k.id)?.mode === 'terminals' && { label: 'Save this session as…', icon: 'star', hint: 'Its terminals, folders, names and layout', run: () => actions.saveTerminalSession(k.id) },
+      !isCompare && !narrowScreen() && submenu('Panes', 'columns', paneItems(key)),
+      !isCompare && !disk && { label: 'History', icon: 'history', run: () => (actions.showInMain(key), actions.showHistory()) },
+      disk && actions.gitWorksAt?.(disk) && { label: 'History (Git)', icon: 'history', hint: 'Its commits, through its renames', run: () => actions.fileHistory(disk) },
+      !isCompare &&
+        !locked &&
+        submenu('Compare', 'compare', [
+          { label: 'Compare with…', icon: 'columns', run: () => (actions.showInMain(key), actions.compareWith()) },
+          { label: 'Compare with clipboard', icon: 'copy', run: () => (actions.showInMain(key), actions.compareWithClipboard()) },
+        ]),
       // Inside a mirror: Upload, Download, Compare with the server's copy, Sync…, History.
-      ...(parseKey(key)?.kind === 'disk' && !locked ? withSeparator(actions.mirrorItems?.([parseKey(key).path]) ?? []) : []),
+      disk && !locked && actions.mirrorMenu?.([disk]),
       { separator: true },
-      !isCompare && !locked && { label: 'Copy for Claude', icon: 'claude', run: () => actions.copyForClaude(key) },
-      parseKey(key)?.kind === 'disk' && !isContentPath(parseKey(key).path) && { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(parseKey(key).path) },
-      parseKey(key)?.kind === 'disk' && inFolders(parseKey(key).path) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(parseKey(key).path) },
-      parseKey(key)?.kind === 'disk' && !isRemotePath(parseKey(key).path) && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(parseKey(key).path) },
-      parseKey(key)?.kind === 'disk' && isContentPath(parseKey(key).path) && window.desktop?.android && { label: 'Open with another app…', icon: 'external', run: () => actions.openWithApp(parseKey(key).path) },
-      parseKey(key)?.kind === 'disk' && canTerminal(parseKey(key).path) && { label: 'Open a terminal in its folder', icon: 'terminal', run: () => actions.terminalHere(parentOfPath(parseKey(key).path)) },
+      disk && !isContentPath(disk) && { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(disk) },
+      disk && inFolders(disk) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(disk) },
+      disk && canTerminal(disk) && { label: 'Open a terminal in its folder', icon: 'terminal', run: () => actions.terminalHere(parentOfPath(disk)) },
+      submenu('More', 'more', [
+        !isCompare && !locked && { label: 'Copy for Claude', icon: 'claude', run: () => actions.copyForClaude(key) },
+        disk && !isRemotePath(disk) && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(disk) },
+        disk && isContentPath(disk) && window.desktop?.android && { label: 'Open with another app…', icon: 'external', run: () => actions.openWithApp(disk) },
+      ]),
       { separator: true },
       { label: 'Close', icon: 'x', run: () => actions.close(key) },
       { label: 'Close others', disabled: !others.length, run: () => actions.closeMany(others) },
@@ -273,12 +282,19 @@ export function TabBar({ session, projects, settings, actions }) {
       group && vs.groups.length > 1 && { label: `Close the ${group.name} tabs`, run: () => actions.closeMany(closable(group.keys)) },
       { label: vs.view ? 'Close all shown' : 'Close all', disabled: !closable(inBar).length, run: () => actions.closeMany(closable(inBar)) },
       { separator: true },
-      group && only !== group.id && { label: `Only the ${group.name} tabs`, icon: 'eye', run: () => actions.setTabView([group.id]) },
-      guest && group && { label: `Also show ${group.name}`, run: () => actions.setTabView([...vs.view, group.id]) },
-      guest && only && only !== 'pinned' && { label: `Move it to ${vs.nameOf(only)}`, run: () => actions.moveToGroup(key, only) },
-      vs.view && { label: 'All tabs', icon: 'list', run: () => actions.setTabView(null) },
-      { label: 'Move to group…', run: () => openViews({ key, name: tabInfo(key)?.name ?? '' }) },
-      { label: 'Group headers in the tab bar', checked: settings.groupTabs, run: () => saveSettings({ groupTabs: !getSettings().groupTabs }) },
+      submenu(
+        'Tab groups',
+        'tag',
+        [
+          group && only !== group.id && { label: `Only the ${group.name} tabs`, icon: 'eye', run: () => actions.setTabView([group.id]) },
+          guest && group && { label: `Also show ${group.name}`, run: () => actions.setTabView([...vs.view, group.id]) },
+          guest && only && only !== 'pinned' && { label: `Move it to ${vs.nameOf(only)}`, run: () => actions.moveToGroup(key, only) },
+          vs.view && { label: 'All tabs', icon: 'list', run: () => actions.setTabView(null) },
+          { label: 'Move to group…', run: () => openViews({ key, name: tabInfo(key)?.name ?? '' }) },
+          { label: 'Group headers in the tab bar', checked: settings.groupTabs, run: () => saveSettings({ groupTabs: !getSettings().groupTabs }) },
+        ],
+        { keep: true },
+      ),
     ];
   };
 
@@ -541,7 +557,6 @@ export function RunGroup({ run, actions }) {
 }
 
 // A group of menu items with a separator before it (none when empty).
-const withSeparator = (items) => (items.length ? [{ separator: true }, ...items] : []);
 
 /** The bar of a file on disk (or on a server) edited in place: saving, reloading, following it as it grows. */
 function DiskBar({ disk, buttons, moreItems, locked = false, diagram = false, actions }) {
@@ -684,44 +699,65 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
     file && { separator: true },
     file && { label: 'Move to trash', icon: 'trash', danger: true, run: () => actions.remove(file.id) },
   ];
+  // 0.59: where the file is and what it is first, then the editing tools in submenus.
   const moreItems = (id) => [
     ...(locked ? lockItems() : []),
     ...diagramItems(),
     disk && inFolders(disk.path) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(disk.path) },
-    disk && !isRemotePath(disk.path) && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(disk.path) },
-    disk && isContentPath(disk.path) && window.desktop?.android && { label: 'Open with another app…', icon: 'external', run: () => actions.openWithApp(disk.path) },
     disk && !isContentPath(disk.path) && { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(disk.path) },
-    disk && { label: isLocal() ? 'Copy into my files' : 'Copy into my files (synced)', icon: 'filePlus', run: () => actions.copyToFiles(disk.path) },
-    disk && inFolders(disk.path) && { label: 'Properties', icon: 'info', run: () => actions.showProperties(disk.path) },
     disk && canTerminal(disk.path) && { label: 'Open a terminal in its folder', icon: 'terminal', run: () => actions.terminalHere(parentOfPath(disk.path)) },
-    ...(disk && !locked ? withSeparator(actions.mirrorItems?.([disk.path]) ?? []) : []),
+    disk && inFolders(disk.path) && { label: 'Properties', icon: 'info', run: () => actions.showProperties(disk.path) },
+    disk && !locked && actions.mirrorMenu?.([disk.path]),
     disk && !locked && !diskReadOnly(disk) && { label: 'Line endings…', icon: 'eol', hint: `${eolStatus(disk).text}: Windows (CRLF) or Unix (LF)`, run: () => actions.lineEndingsMenu() },
-    disk && { separator: true },
+    { separator: true },
     id && { label: 'Details…', icon: 'tag', run: () => actions.openDialog({ type: 'file', id }) },
-    texty && !disk?.follow && { label: 'Format document (Shift+Alt+F)', icon: 'code', run: () => actions.formatDocument() },
-    texty && { label: 'Text tools: case, sort, duplicates, trim…', icon: 'edit', run: () => actions.openDialog({ type: 'help', query: 'Edit and text' }) },
-    texty && { label: 'Outline and links (Ctrl+Shift+O)', icon: 'list', run: actions.toggleOutline },
-    texty && { label: 'Filter lines (Alt+L)', icon: 'search', run: actions.toggleFilter },
-    texty && { label: 'Record or stop a macro (Ctrl+Shift+R)', icon: 'play', run: actions.toggleRecording },
-    texty && { label: 'Run the macro…', icon: 'skipForward', run: actions.runMacro },
     !disk && { label: 'History', icon: 'history', run: actions.showHistory },
     disk && actions.gitWorksAt?.(disk.path) && { label: 'History (Git)', icon: 'history', hint: 'Its commits, through its renames', run: () => actions.fileHistory(disk.path) },
-    !locked && { label: 'Compare with…', icon: 'columns', run: actions.compareWith },
-    !locked && { label: 'Compare with clipboard', icon: 'copy', run: actions.compareWithClipboard },
-    texty && { label: 'Text from an image…', icon: 'scan', run: actions.imageToText },
-    texty && dictationSupported() && !disk?.follow && { label: 'Dictate', icon: 'mic', run: actions.startDictation },
-    texty && window.desktop?.ocr && { label: 'Text from a screenshot…', icon: 'scan', run: actions.screenshotToText },
-    texty && id && { label: 'Send checklist to tracker…', icon: 'checklist', run: actions.sendChecklist },
-    texty && window.desktop?.typing && { label: 'Type into another window', icon: 'keyboard', run: () => actions.typeOut() },
-    !locked && { label: disk && !isRemotePath(disk.path) && !isContentPath(disk.path) ? 'Copy for Claude (the path)' : 'Copy for Claude (name and text)', icon: 'claude', run: () => actions.copyForClaude(store.session.active) },
+    !locked &&
+      submenu('Compare', 'compare', [
+        { label: 'Compare with…', icon: 'columns', run: actions.compareWith },
+        { label: 'Compare with clipboard', icon: 'copy', run: actions.compareWithClipboard },
+      ]),
+    texty && !disk?.follow && { label: 'Format document (Shift+Alt+F)', icon: 'code', run: () => actions.formatDocument() },
     texty && settings.llm.enabled && !locked && { label: 'Ask the model… (Ctrl+K)', icon: 'sparkle', run: actions.askSelection },
-    texty && { label: 'Insert snippet…', icon: 'snippet', run: actions.openSnippets },
-    texty && id && { label: 'Save as snippet', icon: 'snippet', run: actions.saveSnippet },
-    id && { label: store.get(id)?.snippet ? 'Not a snippet' : 'Use as a snippet', icon: 'snippet', run: () => actions.toggleSnippet(id) },
-    id && settings.llm.enabled && !locked && !store.get(id)?.encrypted && { label: 'Suggest project and tags', icon: 'sparkle', run: actions.suggestFiling },
-    // A locked note is encrypted by its own password (not the vault's passphrase).
-    id && !locked && { label: store.get(id)?.encrypted ? 'Stop encrypting' : 'Encrypt', icon: store.get(id)?.encrypted ? 'unlock' : 'lock', run: () => actions.setEncrypted(id, !store.get(id)?.encrypted) },
-    id && !locked && actions.lockItems && { label: 'Lock with a password…', icon: 'lock', hint: 'Its own password, asked every time it opens', run: () => actions.lockFile(fileKey(id)) },
+    { separator: true },
+    texty &&
+      submenu('Text tools', 'edit', [
+        { label: 'Case, sort, duplicates, trim…', icon: 'edit', run: () => actions.openDialog({ type: 'help', query: 'Edit and text' }) },
+        { label: 'Outline and links (Ctrl+Shift+O)', icon: 'list', run: actions.toggleOutline },
+        { label: 'Filter lines (Alt+L)', icon: 'search', run: actions.toggleFilter },
+        { separator: true },
+        { label: 'Insert snippet…', icon: 'snippet', run: actions.openSnippets },
+        id && { label: 'Save as snippet', icon: 'snippet', run: actions.saveSnippet },
+        id && { label: store.get(id)?.snippet ? 'Not a snippet' : 'Use as a snippet', icon: 'snippet', run: () => actions.toggleSnippet(id) },
+      ], { keep: true }),
+    !texty && id && { label: store.get(id)?.snippet ? 'Not a snippet' : 'Use as a snippet', icon: 'snippet', run: () => actions.toggleSnippet(id) },
+    texty &&
+      submenu('Macro', 'play', [
+        { label: 'Record or stop a macro (Ctrl+Shift+R)', icon: 'play', run: actions.toggleRecording },
+        { label: 'Run the macro…', icon: 'skipForward', run: actions.runMacro },
+      ]),
+    texty &&
+      submenu('Text from', 'scan', [
+        { label: 'Text from an image…', icon: 'scan', run: actions.imageToText },
+        window.desktop?.ocr && { label: 'Text from a screenshot…', icon: 'scan', run: actions.screenshotToText },
+        dictationSupported() && !disk?.follow && { label: 'Dictate', icon: 'mic', run: actions.startDictation },
+      ]),
+    submenu('Copy and send', 'share', [
+      disk && { label: isLocal() ? 'Copy into my files' : 'Copy into my files (synced)', icon: 'filePlus', run: () => actions.copyToFiles(disk.path) },
+      !locked && { label: disk && !isRemotePath(disk.path) && !isContentPath(disk.path) ? 'Copy for Claude (the path)' : 'Copy for Claude (name and text)', icon: 'claude', run: () => actions.copyForClaude(store.session.active) },
+      texty && window.desktop?.typing && { label: 'Type into another window', icon: 'keyboard', run: () => actions.typeOut() },
+      texty && id && { label: 'Send checklist to tracker…', icon: 'checklist', run: actions.sendChecklist },
+      disk && !isRemotePath(disk.path) && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(disk.path) },
+      disk && isContentPath(disk.path) && window.desktop?.android && { label: 'Open with another app…', icon: 'external', run: () => actions.openWithApp(disk.path) },
+    ]),
+    id &&
+      submenu('Protect and file', 'lock', [
+        settings.llm.enabled && !locked && !store.get(id)?.encrypted && { label: 'Suggest project and tags', icon: 'sparkle', run: actions.suggestFiling },
+        // A locked note is encrypted by its own password (not the vault's passphrase).
+        !locked && { label: store.get(id)?.encrypted ? 'Stop encrypting' : 'Encrypt', icon: store.get(id)?.encrypted ? 'unlock' : 'lock', run: () => actions.setEncrypted(id, !store.get(id)?.encrypted) },
+        !locked && actions.lockItems && { label: 'Lock with a password…', icon: 'lock', hint: 'Its own password, asked every time it opens', run: () => actions.lockFile(fileKey(id)) },
+      ]),
     id && { separator: true },
     id && { label: 'Move to trash', icon: 'trash', danger: true, run: () => actions.remove(id) },
   ];

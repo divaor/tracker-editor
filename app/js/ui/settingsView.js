@@ -2,6 +2,7 @@ import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { KeysCard } from './keysCard.js';
 import { TintaCommandSection } from './tintaCommand.js';
 import { localShells } from '../terminals.js';
+import { rightClickPastes } from '../terminalTabs.js';
 import { clampFont, DEFAULT_FONT } from '../textSize.js';
 import { DEFAULT_LLM_URL } from '../llm.js';
 import { API_PROVIDERS, connectionOf, createModelClient, keySecret, providerOf } from '../providers.js';
@@ -283,6 +284,12 @@ function EditorCard({ settings, actions }) {
         onChange=${(v) => saveSettings({ terminalTmux: v })} />`}
       ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalKeepOutput !== false} label="Keep what Terminals tabs show (on this device)" hint="A Terminals tab comes back with each terminal's last 1,000 lines, colors too, above its new shell. Kept here only, never synced. Off: nothing is kept, and what was kept goes."
         onChange=${(v) => (saveSettings({ terminalKeepOutput: v }), v || actions.dropTerminalOutputs())} />`}
+      ${window.desktop?.terminal && html`<${Field} label="Right-click in a terminal" hint=${rightClickPastes(settings.terminalRightClick, window.desktop.platform) ? 'As in Windows Terminal and the console: selected text is copied, else what you copied is pasted. Shift+right-click shows the menu.' : 'The menu: Copy, Paste, Clear, Rename…'}>
+        <select value=${rightClickPastes(settings.terminalRightClick, window.desktop.platform) ? 'paste' : 'menu'} onChange=${(e) => saveSettings({ terminalRightClick: e.currentTarget.value })}>
+          <option value="paste">Copies the selection, else pastes</option>
+          <option value="menu">Shows the menu</option>
+        </select>
+      </${Field}>`}
       ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalLinkFolders !== false} label="A path clicked in a terminal shows its folder in Folders" hint="The file opens in a tab and its folder shows beside the folders in Folders, the file picked (a folder shown already is only revealed). On a server, or on the server an ssh login in the terminal reaches. Off: only the file opens."
         onChange=${(v) => saveSettings({ terminalLinkFolders: v })} />`}
       ${isDesktopApp() &&

@@ -500,7 +500,7 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
     const run = (onExists) => (op === 'copy' ? copyNow : moveNow)(from, list, target, onExists);
     const taken = await bridge.existing(target, list.map(baseName)).catch(() => []);
     if (!taken.length) return run('keep');
-    setExists({ names: taken, target, run });
+    setExists({ names: taken, target, run, sources: list });
   };
   const copyIn = async (files, target) => {
     const run = async (onExists) => {
@@ -516,7 +516,7 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
     };
     const taken = await bridge.existing(target, files.map((f) => f.name).filter(Boolean)).catch(() => []);
     if (!taken.length) return run('keep');
-    setExists({ names: taken, target, run });
+    setExists({ names: taken, target, run, sources: [...files] });
   };
   const remove = async ({ side, entries }) => {
     setDoomed(null);
@@ -668,7 +668,8 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
           onActivate=${() => activate(side)} onGo=${(p) => go(side, p)} onCommand=${command} onPick=${() => actions.pickCompareFolder({ id, side })} drop=${drop} />`,
       )}
     </div>
-    ${exists && html`<${ExistsDialog} names=${exists.names} target=${exists.target} onChoose=${(how) => (setExists(null), exists.run(how))} onClose=${() => (setExists(null), panes[active].current?.focus())} />`}
+    ${exists && html`<${ExistsDialog} names=${exists.names} target=${exists.target} sources=${exists.sources} onChoose=${(how) => (setExists(null), exists.run(how))} onClose=${() => (setExists(null), panes[active].current?.focus())}
+      onCompare=${(row) => (setExists(null), actions.compareDiskFiles(row.target, row.source), toast('Nothing was copied or moved: do it again when you are done comparing.', { timeout: 7000 }))} />`}
     ${doomed && html`<${DeleteDialog} entries=${doomed.entries} onConfirm=${() => remove(doomed)} onClose=${() => (setDoomed(null), panes[doomed.side].current?.focus())} />`}
   </div>`;
 }

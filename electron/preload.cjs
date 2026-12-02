@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('desktop', {
     copy: (paths, dir, opts) => ipcRenderer.invoke('folder:copy', paths, dir, opts),
     // Which of these names are in `dir` already.
     existing: (dir, names) => ipcRenderer.invoke('folder:existing', dir, names),
+    existingCompare: (dir, paths) => ipcRenderer.invoke('folder:existing-compare', dir, paths),
     // Archives on this computer (7-Zip): what one holds ({ entries, tops, … } or { needsPassword, wrong });
     // extracting one (`opts`: { to: 'here' | 'folder', name, password, onExists }); compressing paths into
     // one in `dir` (`opts`: { name, format, level, password, hideNames, volume, exclude }). `id` is the

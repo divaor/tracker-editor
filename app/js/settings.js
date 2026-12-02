@@ -95,6 +95,9 @@ export const DEFAULT_SETTINGS = {
   terminalKeepOutput: true,
   // A path clicked in a terminal (terminalLinks.js): its folder shown in Folders too (false: only the file opens).
   terminalLinkFolders: true,
+  // A right-click on a terminal (terminalTabs.js rightClickPastes): 'paste' copies the selection, else
+  // pastes (the menu with Shift), 'menu' shows the menu; null: paste on Windows, the menu elsewhere.
+  terminalRightClick: null,
   // Terminal sessions saved by name (terminalSessions.js: { id, name, terminals, layout, runAgain, savedAt }; kept on this device).
   terminalSessions: [],
   indentGuides: true,

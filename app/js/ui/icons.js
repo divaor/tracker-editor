@@ -103,6 +103,7 @@ const PATHS = {
   star: () => html`<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z" />`,
   clock: () => html`<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />`,
   chevronRight: () => html`<path d="m9 6 6 6-6 6" />`,
+  chevronLeft: () => html`<path d="m15 6-6 6 6 6" />`,
   details: () => html`<path d="M3 5h18M3 10h18M3 15h18M3 20h18M14 5v15" />`,
   widen: () => html`<path d="M8 7 3 12l5 5M16 7l5 5-5 5M3 12h18" />`,
   narrow: () => html`<path d="M3 12h7M7 8l4 4-4 4M21 12h-7M17 8l-4 4 4 4" />`,

@@ -55,6 +55,34 @@ async function sameFiles(a, b, { remote, isRemote, max = SAME_MAX }) {
   }
 }
 
+/**
+ * The names `paths` would take in `dir` that are there already (0.59, the Already there dialog):
+ * { name, source, target, sizes: [there, coming], kind: 'same' | 'differs' | 'folder' | 'kind' |
+ * 'unknown' }. Sizes first; files of the same size compared by `same` (bytes) while `budget` lasts
+ * and each is at most SAME_MAX. `entryAt(p)` → { dir, size } | null.
+ */
+async function existingRows(paths, dir, { entryAt, same, childOf, nameOf, budget = 64 * 1024 * 1024 }) {
+  const out = [];
+  for (const p of paths) {
+    if (typeof p !== 'string' || !p) continue;
+    const target = childOf(dir, nameOf(p));
+    if (target === p) continue;
+    const [a, b] = await Promise.all([entryAt(p), entryAt(target)]);
+    if (!a || !b) continue;
+    const row = { name: nameOf(p), source: p, target, sizes: [b.dir ? null : b.size, a.dir ? null : a.size] };
+    if (a.dir || b.dir) row.kind = a.dir && b.dir ? 'folder' : 'kind';
+    else if (a.size !== b.size) row.kind = 'differs';
+    else if (a.size > SAME_MAX || a.size * 2 > budget) row.kind = 'unknown';
+    else {
+      budget -= a.size * 2;
+      const got = await same(p, target);
+      row.kind = got === null ? 'unknown' : got ? 'same' : 'differs';
+    }
+    out.push(row);
+  }
+  return out;
+}
+
 /** Relative paths grouped by the folder they go into (its relative path; '' = the top). */
 function byParent(rels) {
   const groups = new Map();
@@ -66,4 +94,4 @@ function byParent(rels) {
   return groups;
 }
 
-module.exports = { skipper, safeRel, joinRel, listSide, sameFiles, byParent, MAX_ENTRIES, SAME_MAX };
+module.exports = { skipper, safeRel, joinRel, listSide, sameFiles, existingRows, byParent, MAX_ENTRIES, SAME_MAX };

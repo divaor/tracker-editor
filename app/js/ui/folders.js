@@ -12,7 +12,7 @@ import { mirrorOf } from '../mirrors.js';
 import { MirrorBar } from './mirrors.js';
 import { Icon } from './icons.js';
 import { FileIcon } from './fileIcon.js';
-import { Menu, MenuButton } from './menu.js';
+import { Menu, MenuButton, submenu } from './menu.js';
 import { crumbsScroll, crumbsToEnd, FolderMenu, howOf } from './folderMenu.js';
 import { FileViewer, PeekPane } from './folderPreview.js';
 import { Splitter } from './splitter.js';
@@ -24,6 +24,7 @@ import { folderGroupOf } from '../tabViews.js';
 import { extractedMessage, isArchiveName, laterVolume, stemOf, topsToAsk } from '../archives.js';
 import { ArchivePasswordDialog, CompressDialog, ExtractDialog, isKnownArchive } from './archives.js';
 import { childOf, newTextFile } from '../newText.js';
+import { childIn, existingSummary, existingWords, showsLines, unifiedRows } from '../existing.js';
 import { blankDiagram, diagramFileName } from '../drawio.js';
 
 // "Git: branch main, 2 ahead … · 3 changed files" for a folder's branch chip.
@@ -84,16 +85,119 @@ export function DeleteDialog({ entries, onConfirm, onClose }) {
 }
 
 /** Names already where files are being copied or moved: Replace, Keep both or Skip, for all of them. */
-export function ExistsDialog({ names, target, onChoose, onClose }) {
+/**
+ * Each name already there next to the one coming in (0.59): `sources` are the paths (or the File
+ * objects of a drop or paste from another app) being copied, moved or dropped. Paths are compared
+ * in the main process (folder:existing-compare: sizes, then bytes); Files here, from their bytes
+ * and the one there read with disk.readBytes. Rows: existing.js's.
+ */
+async function compareExisting(names, target, sources) {
+  const want = new Set(names);
+  const paths = sources.filter((x) => typeof x === 'string' && want.has(baseName(x)));
+  const files = sources.filter((x) => x && typeof x === 'object' && typeof x.arrayBuffer === 'function' && want.has(x.name));
+  const rows = paths.length && window.desktop?.folders?.existingCompare ? await window.desktop.folders.existingCompare(target, paths) : [];
+  for (const f of files) {
+    const there = childIn(target, f.name);
+    const row = { name: f.name, source: f, target: there, sizes: [null, f.size], kind: 'unknown' };
+    try {
+      if (f.size <= 20 * 1024 * 1024) {
+        const bytes = new Uint8Array(await window.desktop.disk.readBytes(there));
+        row.sizes[0] = bytes.byteLength;
+        if (bytes.byteLength !== f.size) row.kind = 'differs';
+        else {
+          const mine = new Uint8Array(await f.arrayBuffer());
+          row.kind = mine.every((b, k) => b === bytes[k]) ? 'same' : 'differs';
+        }
+      }
+    } catch {
+      // a folder of that name, or not readable: not compared
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** The lines two files differ by, read when asked (unifiedRows: − the one there, + the one coming in). */
+function ExistingLines({ row, onCompare }) {
+  const [got, setGot] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const textOf = async (x) => {
+      if (typeof x !== 'string') return x.text();
+      const r = await window.desktop.disk.read(x);
+      if (typeof r?.text !== 'string' || r.doc || r.tail) throw new Error('Not shown as text here.');
+      return r.text;
+    };
+    Promise.all([textOf(row.target), textOf(row.source)])
+      .then(([there, coming]) => live && setGot(unifiedRows(there, coming)))
+      .catch((err) => live && setGot({ error: err?.message || 'Could not read them.' }));
+    return () => (live = false);
+  }, [row.target]);
+  if (!got) return html`<p class="muted small exists-lines-note">Reading the two…</p>`;
+  if (got.error) return html`<p class="muted small exists-lines-note">${got.error}</p>`;
+  if (got.endsOnly) return html`<p class="muted small exists-lines-note">The text is the same: only the line endings or the encoding differ.</p>`;
+  return html`<div class="exists-lines">
+    <div class="exists-legend"><span class="el-del">− the one there</span><span class="el-add">+ the one coming in</span><span class="muted">${got.changes} changed line${got.changes === 1 ? '' : 's'}</span>
+      ${onCompare && typeof row.source === 'string' && html`<button type="button" class="btn ghost sm" onClick=${() => onCompare(row)} title="Opens the two side by side; nothing is copied or moved until you do it again">Compare in a tab</button>`}</div>
+    <div class="exists-diff" role="table" aria-label=${`How ${row.name} differs`}>
+      ${got.rows.map((r, k) =>
+        r.kind === 'gap'
+          ? html`<div key=${k} class="el-row el-gap" role="row">⋯ ${r.skipped} line${r.skipped === 1 ? '' : 's'} the same</div>`
+          : html`<div key=${k} class="el-row el-${r.kind}" role="row"><span class="el-no">${r.kind === 'add' ? '' : r.a}</span><span class="el-no">${r.kind === 'del' ? '' : r.b}</span><span class="el-mark">${r.kind === 'del' ? '−' : r.kind === 'add' ? '+' : ' '}</span><span class="el-text">${r.text}</span></div>`,
+      )}
+      ${got.more > 0 && html`<div class="el-row el-gap" role="row">and ${got.more} more changed line${got.more === 1 ? '' : 's'}</div>`}
+    </div>
+  </div>`;
+}
+
+/**
+ * Names already where something goes: Replace / Keep both / Skip for all of them. With `sources`
+ * (what is coming in), each says whether it holds the same (0.59): all the same makes Skip the
+ * main answer; a different text file shows its lines on request, and `onCompare(row)` opens the
+ * two in a tab instead (the copy or move waits for being done again).
+ */
+export function ExistsDialog({ names, target, sources, onChoose, onClose, onCompare }) {
   const onServer = isRemotePath(target);
-  const shown = names.slice(0, 8);
-  return html`<${Modal} title="Already there" onClose=${onClose} className="exists-dialog"
+  const comparing = Boolean(sources?.length) && Boolean(window.desktop?.disk);
+  const [rows, setRows] = useState(() => names.map((name) => ({ name, kind: comparing ? 'checking' : 'unknown' })));
+  const [open, setOpen] = useState(null);
+  useEffect(() => {
+    if (!comparing) return;
+    let live = true;
+    compareExisting(names, target, sources)
+      .then((got) => {
+        if (!live) return;
+        const byName = new Map(got.map((r) => [r.name, r]));
+        setRows(names.map((name) => byName.get(name) ?? { name, kind: 'unknown' }));
+        // One different text file: its lines at once.
+        const diff = got.filter((r) => showsLines(r, { isText: opensInEditor }));
+        if (names.length === 1 && diff.length === 1) setOpen(diff[0].name);
+      })
+      .catch(() => live && setRows(names.map((name) => ({ name, kind: 'unknown' }))));
+    return () => (live = false);
+  }, []);
+  const summary = existingSummary(rows, names.length);
+  const shown = rows.slice(0, 50);
+  const status = (row) => {
+    const w = existingWords(row);
+    const lines = showsLines(row, { isText: opensInEditor });
+    return html`<span class="exists-state ${w.tone}" title=${w.detail}>${w.tone === 'ok' ? html`<${Icon} name="check" size=${13} />` : ''}${w.text}</span>
+      ${w.detail && row.kind !== 'checking' && html`<span class="muted small exists-detail">${w.detail}</span>`}
+      ${lines && html`<button type="button" class="btn ghost sm exists-toggle" aria-expanded=${open === row.name} onClick=${() => setOpen(open === row.name ? null : row.name)}>${open === row.name ? 'Hide the differences' : 'Show the differences'}</button>`}`;
+  };
+  return html`<${Modal} title="Already there" onClose=${onClose} className="exists-dialog ${open ? 'showing-lines' : ''}"
     footer=${html`<button type="button" class="btn ghost" onClick=${onClose}>Cancel</button><span class="spacer" />
-      <button type="button" class="btn" onClick=${() => onChoose('skip')} title="Leave out the ones with these names">Skip</button>
+      <button type="button" class="btn ${summary.allSame ? 'primary' : ''}" onClick=${() => onChoose('skip')} title="Leave out the ones with these names">Skip</button>
       <button type="button" class="btn" onClick=${() => onChoose('keep')} title="The new ones get a number: name (2)">Keep both</button>
-      <button type="button" class="btn primary" onClick=${() => onChoose('replace')}>Replace</button>`}>
+      <button type="button" class="btn ${summary.allSame ? '' : 'primary'}" onClick=${() => onChoose('replace')}>Replace</button>`}>
     <p>${names.length === 1 ? html`<strong>${names[0]}</strong> is` : `${names.length} items with these names are`} already in <strong>${baseName(onServer ? remoteParts(target).path || '/' : target)}</strong>.</p>
-    ${names.length > 1 && html`<ul class="delete-list">${shown.map((n) => html`<li key=${n}>${n}</li>`)}${names.length > shown.length && html`<li class="muted">and ${names.length - shown.length} more</li>`}</ul>`}
+    ${names.length === 1 && comparing && html`<div class="exists-one">${status(rows[0])}</div>`}
+    ${names.length > 1 &&
+    html`<ul class="exists-list">${shown.map((row) => html`<li key=${row.name}><div class="exists-name"><${FileIcon} name=${row.name} size=${15} plain=${row.kind === 'folder'} /><span class="exists-file">${row.name}</span>${comparing ? status(row) : ''}</div>
+        ${open === row.name && html`<${ExistingLines} row=${row} onCompare=${onCompare} />`}</li>`)}
+      ${names.length > shown.length && html`<li class="muted">and ${names.length - shown.length} more</li>`}</ul>`}
+    ${names.length === 1 && open && html`<${ExistingLines} row=${rows[0]} onCompare=${onCompare} />`}
+    ${summary.text && html`<p class=${`notice small ${summary.allSame ? 'ok' : ''}`}><${Icon} name=${summary.allSame ? 'check' : 'info'} size=${14} /><span>${summary.text}</span></p>`}
     <p class="muted small">Replace: the ones there ${onServer ? 'are deleted from the server for good' : isAndroidApp() ? 'are deleted for good' : `go to ${binName()}`}. Keep both: the new ones get a number, as “name (2)”. Skip: those are left out.</p>
   </${Modal}>`;
 }
@@ -234,10 +338,11 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     // A folder here (0.54): kept with one on a server, by hand (upload, download, sync when asked).
     return actions.mirrorOnServer ? { label: 'Mirror on a server…', icon: 'server', hint: 'Upload, download and compare its files with a folder on a server, like an IDE’s deployment', run: () => actions.mirrorOnServer(path) } : null;
   };
-  // Inside a mirror: Upload / Download / Compare / Sync… / History for `paths` (a separator before them).
-  const mirrorOps = (paths, dir) => {
-    const items = actions.mirrorItems?.(paths, { dir }) ?? [];
-    return items.length ? [...items, { separator: true }] : [];
+  // Inside a mirror: Upload / Download / Compare / Sync… / History for `paths` as one submenu (0.59),
+  // with the mirror's settings (`settingsOf`, a folder) last; outside one, that folder's mirror item.
+  const mirrorGroup = (paths, dir, settingsOf = null) => {
+    const own = settingsOf ? mirrorItem(settingsOf) : null;
+    return actions.mirrorMenu?.(paths, { dir, extra: own ? [{ separator: true }, own] : [] }) ?? own;
   };
 
   // Not reachable (the Android app's file access did not start): said, with Try again.
@@ -781,14 +886,14 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     }
   };
   // Names already in `target` are asked about first (Replace / Keep both / Skip); `run(onExists)` does it.
-  const askExisting = async (names, target, run) => {
+  const askExisting = async (names, target, run, sources = null) => {
     const taken = names.length ? await bridge.existing(target, names).catch(() => []) : [];
     if (!taken.length) return run('keep');
-    setExists({ names: taken, target, run });
+    setExists({ names: taken, target, run, sources });
   };
   const elsewhere = (paths, target) => paths.filter((p) => dirOf(p) !== target).map(baseName);
-  const moveTo = (paths, target, onGo) => askExisting(elsewhere(paths, target), target, (onExists) => (onGo?.(), moveNow(paths, target, onExists)));
-  const copyTo = (paths, target) => askExisting(elsewhere(paths, target), target, (onExists) => copyNow(paths, target, onExists));
+  const moveTo = (paths, target, onGo) => askExisting(elsewhere(paths, target), target, (onExists) => (onGo?.(), moveNow(paths, target, onExists)), paths);
+  const copyTo = (paths, target) => askExisting(elsewhere(paths, target), target, (onExists) => copyNow(paths, target, onExists), paths);
   // Copies next to the originals, in each one's own folder.
   const duplicate = async (items) => {
     const byFolder = new Map();
@@ -796,7 +901,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     for (const [folder, paths] of byFolder) await copyNow(paths, folder, 'keep');
   };
   // `eol`: a tab's copy takes the line endings of the folder's place.
-  const copyIn = (files, target, eol) => askExisting([...files].map((f) => f.name).filter(Boolean), target, (onExists) => copyInNow(files, target, onExists, eol));
+  const copyIn = (files, target, eol) => askExisting([...files].map((f) => f.name).filter(Boolean), target, (onExists) => copyInNow(files, target, onExists, eol), [...files]);
   const moveNow = async (paths, target, onExists) => {
     const since = picks.current;
     try {
@@ -1223,32 +1328,64 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
           { label: 'Line endings → Unix (LF)…', icon: 'eol', hint: 'Counts the files first; Undo after', run: () => actions.convertEolIn(paths, 'lf') },
         ]
       : [];
+  // The menus (0.59): what is used most first, the rest in submenus by what it is about (New, Compare,
+  // Git, the mirror, Terminal, Tools, View); a submenu of one is that item itself (`submenu`).
+  // A section folded away opens first, so the name field shows.
+  const expandIn = (d) => collapsed.has(d) && toggleCollapsed(d);
+  const newItems = (where, { inIt = false } = {}) => [
+    { label: 'New file', icon: 'filePlus', run: () => (where ? (expandIn(where), setCreating({ kind: 'file', name: 'New file.txt', in: where })) : startCreating('file')) },
+    { label: 'New folder', icon: 'folderPlus', hint: inIt ? undefined : 'Ctrl+Shift+N', run: () => (where ? (expandIn(where), setCreating({ kind: 'folder', name: 'New folder', in: where })) : startCreating('folder')) },
+    { label: 'New draw.io diagram…', icon: 'diagram', hint: 'Named here, then edited as a diagram', run: () => (where && expandIn(where), startDiagram(where ?? undefined)) },
+    { label: 'New locked file…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(where ?? workDir()) },
+  ];
+  const compareGroup = (d) => {
+    const other = live.length === 2 && live.includes(d) ? live.find((x) => x !== d) : null;
+    return window.desktop?.compare
+      ? submenu('Compare', 'compare', [
+          { label: 'Compare with another folder…', icon: 'compare', run: () => actions.compareFolders(d) },
+          other && { label: `Compare with ${folderLabel(other)}`, icon: 'compare', run: () => actions.compareFolders(d, other) },
+          { label: 'Open in two panes…', icon: 'panes', hint: 'This folder and another side by side in a tab, to copy and move files between them', run: () => actions.twoPanes(d) },
+          other && { label: `Two panes with ${folderLabel(other)}`, icon: 'panes', run: () => actions.twoPanes(d, other) },
+        ])
+      : null;
+  };
+  const gitGroup = (d) => submenu('Git', 'branch', [gitItem(d), historyItem(d)]);
+  const terminalGroup = (d, extra = []) =>
+    submenu('Terminal', 'terminal', [
+      terminalFor(d) && { label: 'Open a terminal here', icon: 'terminal', run: () => actions.terminalHere(d) },
+      !isRemotePath(d) && bridge.terminal && { label: 'Open in the system’s terminal', icon: 'external', run: () => actions.systemTerminalHere(d) },
+      ...extra,
+    ]);
+  const toolsGroup = (paths, names = [], extra = []) => submenu('Tools', 'settings', [...eolItems(paths, names), ...extra]);
+  const viewGroup = () =>
+    submenu(
+      'View',
+      'eye',
+      [
+        ...sortItems,
+        { separator: true },
+        { label: settings.showHidden ? 'Hide hidden files' : 'Show hidden files', icon: 'eye', run: () => saveSettings({ showHidden: !settings.showHidden }) },
+        remote && { label: settings.showPermissions ? 'Hide permissions' : 'Show permissions', icon: 'lock', run: () => saveSettings({ showPermissions: !settings.showPermissions }) },
+      ],
+      { keep: true },
+    );
   const backgroundItems = () => [
-    ...mirrorOps([dir], true),
-    { label: 'New file', icon: 'filePlus', run: () => startCreating('file') },
-    { label: 'New folder (Ctrl+Shift+N)', icon: 'folderPlus', run: () => startCreating('folder') },
-    { label: 'New draw.io diagram…', icon: 'diagram', hint: 'Named here, then edited as a diagram', run: () => startDiagram() },
-    { label: 'New locked file…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(workDir()) },
+    submenu('New', 'plus', newItems(null), { keep: true }),
     { label: 'Paste (Ctrl+V)', icon: 'clipboard', run: paste },
+    { separator: true },
     { label: 'Find in this folder… (Ctrl+Shift+F)', icon: 'search', run: () => actions.findInFolder(dir) },
     { label: 'Ask the model about this folder…', icon: 'sparkle', hint: 'It can make and change files here; each change waits for your Apply', run: () => actions.assistFiles({ folder: dir }) },
-    ...eolItems([dir]),
-    gitItem(dir),
-    historyItem(dir),
-    dockerItem(dir),
-    window.desktop?.compare && { label: 'Compare with another folder…', icon: 'compare', run: () => actions.compareFolders(dir) },
-    window.desktop?.compare && { label: 'Open in two panes…', icon: 'panes', hint: 'This folder and another side by side in a tab, to copy and move files between them', run: () => actions.twoPanes(dir) },
     { separator: true },
-    ...sortItems,
+    mirrorGroup([dir], true, dir),
+    compareGroup(dir),
+    gitGroup(dir),
+    terminalGroup(dir),
+    toolsGroup([dir], [], [dockerItem(dir)]),
     { separator: true },
-    { label: settings.showHidden ? 'Hide hidden files' : 'Show hidden files', icon: 'eye', run: () => saveSettings({ showHidden: !settings.showHidden }) },
-    remote && { label: settings.showPermissions ? 'Hide permissions' : 'Show permissions', icon: 'lock', run: () => saveSettings({ showPermissions: !settings.showPermissions }) },
+    viewGroup(),
     { label: 'Refresh (F5)', icon: 'rotate', run: () => load() },
     { label: 'Properties of this folder', icon: 'info', run: () => actions.showProperties(dir) },
     { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(dir) },
-    hasTerminal && { label: 'Open a terminal here', icon: 'terminal', run: () => actions.terminalHere(dir) },
-    !isRemotePath(dir) && bridge.terminal && { label: 'Open in the system’s terminal', icon: 'external', run: () => actions.systemTerminalHere(dir) },
-    mirrorItem(dir),
     !remote && !isAndroidApp() && { label: 'Open in the file explorer', icon: 'external', run: () => bridge.openExternal(dir).catch(fail) },
   ];
   const entryItems = () => {
@@ -1265,31 +1402,16 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       const r = await actions.gitRun(folderOf(files), { op, paths: list.map((st) => st.rel) });
       if (!r.ok) toast(r.error.message, { kind: 'error', timeout: 9000 });
     };
+    const sameServer = new Set(items.map((e) => (isRemotePath(e.path) ? remoteParts(e.path).id : ''))).size === 1;
+    const textish = items.every((e) => e.dir || opensInEditor(e.name));
     return [
       touchScreen() && !picking && { label: 'Select', icon: 'check', hint: 'Then tap others to pick them too', run: () => setPicking(true) },
       { label: one?.dir ? 'Open' : 'Open (Enter)', icon: one?.dir ? 'folderOpen' : 'file', run: openSelected },
-      ...(items.length ? [{ separator: true }, ...mirrorOps(items.map((e) => e.path), Boolean(one?.dir))] : []),
       one && !one.dir && { label: 'View it large (Space)', icon: 'fullscreen', run: () => setViewing(one.path) },
       one && !one.dir && { label: 'Open with its program', icon: 'external', run: () => openOutside(one) },
-      one && !one.dir && ['M', 'R'].includes(gitOn(one.path)) && opensInEditor(one.name) && !isLockedName(one.name) && { label: 'Compare with the last commit (Git)', icon: 'branch', run: () => actions.compareWithHead(one.path) },
-      // A text file here: locked with a password (written again encrypted as "<name>.locked"); a folder: a new locked file in it.
-      one && !one.dir && !remote && opensInEditor(one.name) && !isLockedName(one.name) && { label: 'Lock with a password…', icon: 'lock', hint: 'Written again encrypted; it asks for the password every time it opens', run: () => actions.lockFile({ path: one.path }) },
-      one?.dir && { label: 'New draw.io diagram in it…', icon: 'diagram', hint: 'Named there, then edited as a diagram', run: () => startDiagram(one.path) },
-      one?.dir && { label: 'New locked file in it…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(one.path) },
-      toStage.length > 0 && { label: toStage.length === 1 ? 'Stage (Git)' : `Stage ${toStage.length} files (Git)`, icon: 'plus', hint: 'Take into the next commit', run: () => stageFiles(toStage, 'stage') },
-      toUnstage.length > 0 && { label: toUnstage.length === 1 ? 'Unstage (Git)' : `Unstage ${toUnstage.length} files (Git)`, icon: 'undo', hint: 'Leave out of the next commit', run: () => stageFiles(toUnstage, 'unstage') },
+      one?.dir && !live.includes(one.path) && { label: 'Open beside (another root in the tree)', icon: 'columns', run: () => openBeside(one.path) },
       images.length && images.length === items.length && { label: `Text from ${images.length === 1 ? 'the image' : `${images.length} images`}…`, icon: 'scan', run: () => actions.readImageFiles(images.map((e) => e.path), folderOf(images)) },
-      files.length === 2 && items.length === 2 && files.every((e) => opensInEditor(e.name) && !isLockedName(e.name)) && { label: 'Compare the two', icon: 'compare', run: () => actions.compareDiskFiles(files[0].path, files[1].path) },
-      one?.dir && gitHere(one.path) && !gitOf(rootOf(one.path, live) ?? dir) && { label: 'Make it a Git repository…', icon: 'branch', hint: 'git init: Git starts keeping its history', run: () => actions.gitInit(one.path) },
-      one && gitHere(one.path) && gitOf(rootOf(one.path, live) ?? dir) && gitOn(one.path) !== 'U' && { label: one.dir ? 'History of this folder (Git)' : 'History of this file (Git)', icon: 'history', hint: one.dir ? 'The commits that changed it' : 'Its commits, through its renames', run: () => (one.dir ? actions.gitHistory(one.path, { folder: one.path }) : actions.fileHistory(one.path)) },
-      one?.dir && !remote && dockerItem(one.path),
-      window.desktop?.compare && items.length === 2 && items.every((e) => e.dir) && { label: 'Compare the two folders', icon: 'compare', run: () => actions.compareFolders(items[0].path, items[1].path) },
-      window.desktop?.compare && one?.dir && { label: 'Compare with another folder…', icon: 'compare', run: () => actions.compareFolders(one.path) },
-      window.desktop?.compare && items.length === 2 && items.every((e) => e.dir) && { label: 'Open the two in two panes', icon: 'panes', run: () => actions.twoPanes(items[0].path, items[1].path) },
-      window.desktop?.compare && one?.dir && { label: 'Open in two panes…', icon: 'panes', hint: 'This folder and another side by side in a tab, to copy and move files between them', run: () => actions.twoPanes(one.path) },
-      // A terminal in the folder (a file's: the folder it is in), in the editor or the system's app.
-      one && terminalFor(one.path) && { label: one.dir ? 'Open a terminal here' : 'Open a terminal in its folder', icon: 'terminal', run: () => actions.terminalHere(one.dir ? one.path : dirOf(one.path)) },
-      one && !remote && bridge.terminal && { label: 'Open in the system’s terminal', icon: 'external', run: () => actions.systemTerminalHere(one.dir ? one.path : dirOf(one.path)) },
+      isArchive(one) && { label: 'Extract here', icon: 'archive', hint: `Into ${baseName(dirOf(one.path))}; names already there are asked about`, run: () => extractArchive(one, { to: 'here' }) },
       { separator: true },
       { label: 'Cut (Ctrl+X)', icon: 'scissors', run: () => clipFromMenu('cut') },
       { label: 'Copy (Ctrl+C)', icon: 'copy', run: () => clipFromMenu('copy') },
@@ -1298,25 +1420,48 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       one && { label: 'Rename (F2)', icon: 'edit', run: () => setRenaming(one.path) },
       { label: 'Delete (Del)', icon: 'trash', danger: true, run: () => setConfirm(items) },
       { separator: true },
-      // Archives (on this device): what one holds, extracting it, compressing what is picked.
-      isArchive(one) && { label: 'Show what’s inside', icon: 'list', hint: 'Without extracting it (Space)', run: () => setViewing(one.path) },
-      isArchive(one) && { label: 'Extract here', icon: 'archive', hint: `Into ${baseName(dirOf(one.path))}; names already there are asked about`, run: () => extractArchive(one, { to: 'here' }) },
-      isArchive(one) && { label: `Extract to “${stemOf(one.name)}/”`, icon: 'folderPlus', hint: 'A new folder beside it', run: () => extractArchive(one, { to: 'folder' }) },
-      isArchive(one) && { label: 'Extract…', icon: 'archive', hint: 'Where, and its password', run: () => setArchiveDialog({ kind: 'extract', entry: one }) },
-      !one && files.length > 1 && files.length === items.length && files.every(isArchive) && { label: `Extract the ${files.length} archives, each into its own folder`, icon: 'archive', run: () => extractEach(files) },
-      !remote && bridge.archiveCompress && { label: one ? `Compress to ${one.dir ? one.name : one.name.replace(/\.[^.]+$/, '') || one.name}.zip` : `Compress ${count(items.length, 'item')} to a zip`, icon: 'archive', run: () => compressItems(items) },
-      !remote && bridge.archiveCompress && { label: 'Compress…', icon: 'archive', hint: 'zip, 7z or tar; a password, volumes, what to leave out', run: () => setArchiveDialog({ kind: 'compress', items }) },
-      ...(items.every((e) => e.dir || opensInEditor(e.name)) && new Set(items.map((e) => (isRemotePath(e.path) ? remoteParts(e.path).id : ''))).size === 1 ? eolItems(items.map((e) => e.path), items.map((e) => e.name)) : []),
-      { label: one ? 'Copy path' : 'Copy paths', icon: 'copy', run: () => (one ? actions.copyPath(one.path) : navigator.clipboard.writeText(items.map((e) => e.path).join('\n')).then(() => toast('Paths copied'))) },
-      !remote && !items.some((e) => isLockedName(e.name)) && { label: one ? 'Copy for Claude (the path)' : 'Copy for Claude (the paths)', icon: 'claude', run: () => navigator.clipboard.writeText(items.map((e) => quotePath(e.path)).join(' ')).then(() => toast('On the clipboard: paste it into Claude')) },
-      files.length && files.length === items.length && files.every((e) => opensInEditor(e.name)) && { label: isLocal() ? 'Copy into my files' : 'Copy into my files (synced)', icon: 'filePlus', run: () => files.forEach((e) => actions.copyToFiles(e.path)) },
-      one && !remote && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(one.path) },
-      one && { label: 'Properties (Alt+Enter)', icon: 'info', run: () => actions.showProperties(one.path) },
+      one?.dir && submenu('New in it', 'plus', newItems(one.path, { inIt: true }), { keep: true }),
       one?.dir && { label: 'Find in this folder…', icon: 'search', run: () => actions.findInFolder(one.path) },
       one?.dir && { label: 'Ask the model about this folder…', icon: 'sparkle', hint: 'It can make and change files here; each change waits for your Apply', run: () => actions.assistFiles({ folder: one.path }) },
-      one?.dir && mirrorItem(one.path),
-      one?.dir && !live.includes(one.path) && { label: 'Open beside (another root in the tree)', icon: 'columns', run: () => openBeside(one.path) },
-      one?.dir && { label: (settings.folderFavorites ?? []).includes(one.path) ? 'Remove from favorites' : 'Add to favorites', icon: 'star', run: () => saveSettings({ folderFavorites: toggleFavorite(settings.folderFavorites, one.path) }) },
+      // Archives (on this device): what one holds, extracting it, compressing what is picked.
+      submenu('Archive', 'archive', [
+        isArchive(one) && { label: 'Show what’s inside', icon: 'list', hint: 'Without extracting it (Space)', run: () => setViewing(one.path) },
+        isArchive(one) && { label: `Extract to “${stemOf(one.name)}/”`, icon: 'folderPlus', hint: 'A new folder beside it', run: () => extractArchive(one, { to: 'folder' }) },
+        isArchive(one) && { label: 'Extract…', icon: 'archive', hint: 'Where, and its password', run: () => setArchiveDialog({ kind: 'extract', entry: one }) },
+        !one && files.length > 1 && files.length === items.length && files.every(isArchive) && { label: `Extract the ${files.length} archives, each into its own folder`, icon: 'archive', run: () => extractEach(files) },
+        isArchive(one) && { separator: true },
+        !remote && bridge.archiveCompress && { label: one ? `Compress to ${one.dir ? one.name : one.name.replace(/\.[^.]+$/, '') || one.name}.zip` : `Compress ${count(items.length, 'item')} to a zip`, icon: 'archive', run: () => compressItems(items) },
+        !remote && bridge.archiveCompress && { label: 'Compress…', icon: 'archive', hint: 'zip, 7z or tar; a password, volumes, what to leave out', run: () => setArchiveDialog({ kind: 'compress', items }) },
+      ]),
+      submenu('Compare', 'compare', [
+        files.length === 2 && items.length === 2 && files.every((e) => opensInEditor(e.name) && !isLockedName(e.name)) && { label: 'Compare the two', icon: 'compare', run: () => actions.compareDiskFiles(files[0].path, files[1].path) },
+        one && !one.dir && ['M', 'R'].includes(gitOn(one.path)) && opensInEditor(one.name) && !isLockedName(one.name) && { label: 'Compare with the last commit (Git)', icon: 'branch', run: () => actions.compareWithHead(one.path) },
+        window.desktop?.compare && items.length === 2 && items.every((e) => e.dir) && { label: 'Compare the two folders', icon: 'compare', run: () => actions.compareFolders(items[0].path, items[1].path) },
+        window.desktop?.compare && one?.dir && { label: 'Compare with another folder…', icon: 'compare', run: () => actions.compareFolders(one.path) },
+        window.desktop?.compare && items.length === 2 && items.every((e) => e.dir) && { label: 'Open the two in two panes', icon: 'panes', run: () => actions.twoPanes(items[0].path, items[1].path) },
+        window.desktop?.compare && one?.dir && { label: 'Open in two panes…', icon: 'panes', hint: 'This folder and another side by side in a tab, to copy and move files between them', run: () => actions.twoPanes(one.path) },
+      ]),
+      submenu('Git', 'branch', [
+        toStage.length > 0 && { label: toStage.length === 1 ? 'Stage' : `Stage ${toStage.length} files`, icon: 'plus', hint: 'Take into the next commit', run: () => stageFiles(toStage, 'stage') },
+        toUnstage.length > 0 && { label: toUnstage.length === 1 ? 'Unstage' : `Unstage ${toUnstage.length} files`, icon: 'undo', hint: 'Leave out of the next commit', run: () => stageFiles(toUnstage, 'unstage') },
+        one && gitHere(one.path) && gitOf(rootOf(one.path, live) ?? dir) && gitOn(one.path) !== 'U' && { label: one.dir ? 'History of this folder' : 'History of this file', icon: 'history', hint: one.dir ? 'The commits that changed it' : 'Its commits, through its renames', run: () => (one.dir ? actions.gitHistory(one.path, { folder: one.path }) : actions.fileHistory(one.path)) },
+        one?.dir && gitHere(one.path) && !gitOf(rootOf(one.path, live) ?? dir) && { label: 'Make it a Git repository…', icon: 'branch', hint: 'git init: Git starts keeping its history', run: () => actions.gitInit(one.path) },
+      ]),
+      items.length > 0 && mirrorGroup(items.map((e) => e.path), Boolean(one?.dir), one?.dir ? one.path : null),
+      // A terminal in the folder (a file's: the folder it is in), in the editor or the system's app.
+      one && terminalGroup(one.dir ? one.path : dirOf(one.path)),
+      submenu('More', 'more', [
+        one && !one.dir && !remote && opensInEditor(one.name) && !isLockedName(one.name) && { label: 'Lock with a password…', icon: 'lock', hint: 'Written again encrypted; it asks for the password every time it opens', run: () => actions.lockFile({ path: one.path }) },
+        ...(textish && sameServer ? eolItems(items.map((e) => e.path), items.map((e) => e.name)) : []),
+        one?.dir && !remote && dockerItem(one.path),
+        files.length && files.length === items.length && files.every((e) => opensInEditor(e.name)) && { label: isLocal() ? 'Copy into my files' : 'Copy into my files (synced)', icon: 'filePlus', run: () => files.forEach((e) => actions.copyToFiles(e.path)) },
+        !remote && !items.some((e) => isLockedName(e.name)) && { label: one ? 'Copy for Claude (the path)' : 'Copy for Claude (the paths)', icon: 'claude', run: () => navigator.clipboard.writeText(items.map((e) => quotePath(e.path)).join(' ')).then(() => toast('On the clipboard: paste it into Claude')) },
+        one && !remote && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(one.path) },
+        one?.dir && { label: (settings.folderFavorites ?? []).includes(one.path) ? 'Remove from favorites' : 'Add to favorites', icon: 'star', run: () => saveSettings({ folderFavorites: toggleFavorite(settings.folderFavorites, one.path) }) },
+      ]),
+      { separator: true },
+      { label: one ? 'Copy path' : 'Copy paths', icon: 'copy', run: () => (one ? actions.copyPath(one.path) : navigator.clipboard.writeText(items.map((e) => e.path).join('\n')).then(() => toast('Paths copied'))) },
+      one && { label: 'Properties (Alt+Enter)', icon: 'info', run: () => actions.showProperties(one.path) },
     ];
   };
   const favoriteItems = (p) => [
@@ -1362,42 +1507,37 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   const sectionItems = (s) => {
     const up = upOf(s);
     const at = live.indexOf(s);
-    const expandFor = () => collapsed.has(s) && toggleCollapsed(s);
     return [
       collapsed.has(s) ? { label: 'Expand', icon: 'chevronDown', run: () => toggleCollapsed(s) } : { label: 'Collapse', icon: 'chevronRight', run: () => toggleCollapsed(s) },
-      { label: 'Show only this one (collapse the others)', icon: 'eye', run: () => onlySection(s) },
-      { label: 'Expand all', disabled: !collapsed.size, run: () => setCollapsed([]) },
-      { label: 'Collapse all', run: () => setCollapsed(live) },
-      { separator: true },
-      ...mirrorOps([s], true),
-      up && { label: 'Up one folder', icon: 'arrowUp', hint: rootOf(up, [...(roots ?? []), ...serverRoots]) ? undefined : `To ${up}: not picked yet, asked first`, run: () => goUp(s) },
       { label: 'Refresh', icon: 'rotate', run: () => load(s) },
-      { label: 'New file here', icon: 'filePlus', run: () => (expandFor(), setCreating({ kind: 'file', name: 'New file.txt', in: s })) },
-      { label: 'New folder here', icon: 'folderPlus', run: () => (expandFor(), setCreating({ kind: 'folder', name: 'New folder', in: s })) },
-      { label: 'New draw.io diagram here…', icon: 'diagram', hint: 'Named here, then edited as a diagram', run: () => (expandFor(), startDiagram(s)) },
-      { label: 'New locked file here…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(s) },
+      up && { label: 'Up one folder', icon: 'arrowUp', hint: rootOf(up, [...(roots ?? []), ...serverRoots]) ? undefined : `To ${up}: not picked yet, asked first`, run: () => goUp(s) },
+      { separator: true },
+      submenu('New', 'plus', newItems(s), { keep: true }),
       { label: 'Paste here', icon: 'clipboard', disabled: !clip, run: () => clip && pasteInto(s, {}) },
       { label: 'Find in this folder…', icon: 'search', run: () => actions.findInFolder(s) },
       { label: 'Ask the model about this folder…', icon: 'sparkle', hint: 'It can make and change files here; each change waits for your Apply', run: () => actions.assistFiles({ folder: s }) },
-      ...eolItems([s]),
-      gitItem(s),
-      historyItem(s),
-      dockerItem(s),
-      mirrorItem(s),
-      window.desktop?.compare && { label: 'Compare with another folder…', icon: 'compare', run: () => actions.compareFolders(s) },
-      window.desktop?.compare && live.length === 2 && { label: `Compare with ${folderLabel(live.find((x) => x !== s))}`, icon: 'compare', run: () => actions.compareFolders(s, live.find((x) => x !== s)) },
-      window.desktop?.compare && { label: 'Open in two panes…', icon: 'panes', run: () => actions.twoPanes(s) },
-      window.desktop?.compare && live.length === 2 && { label: `Two panes with ${folderLabel(live.find((x) => x !== s))}`, icon: 'panes', run: () => actions.twoPanes(s, live.find((x) => x !== s)) },
-      terminalFor(s) && { label: 'Open a terminal here', icon: 'terminal', run: () => actions.terminalHere(s) },
-      serverTintaItem(s),
+      { separator: true },
+      mirrorGroup([s], true, s),
+      compareGroup(s),
+      gitGroup(s),
+      terminalGroup(s, [serverTintaItem(s)]),
+      toolsGroup([s], [], [dockerItem(s)]),
+      { separator: true },
+      submenu('Folders shown', 'columns', [
+        { label: 'Show only this one (collapse the others)', icon: 'eye', run: () => onlySection(s) },
+        { label: 'Expand all', disabled: !collapsed.size, run: () => setCollapsed([]) },
+        { label: 'Collapse all', run: () => setCollapsed(live) },
+        { separator: true },
+        at > 0 && { label: 'Move up', icon: 'arrowUp', run: () => moveSection(s, -1) },
+        at < live.length - 1 && { label: 'Move down', icon: 'arrowDown', run: () => moveSection(s, 1) },
+      ], { keep: true }),
+      submenu('Its tabs', 'tag', [
+        { label: 'Only its tabs', icon: 'eye', hint: 'The tab bar shows the tabs of this folder', run: () => actions.showFolderTabs(s) },
+        { label: 'Link to a project, color…', icon: 'tag', run: () => actions.folderGroup(folderGroupOf(s).folder) },
+      ], { keep: true }),
       { label: 'Properties', icon: 'info', run: () => actions.showProperties(s) },
       { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(s) },
       { separator: true },
-      { label: 'Only its tabs', icon: 'eye', hint: 'The tab bar shows the tabs of this folder', run: () => actions.showFolderTabs(s) },
-      { label: 'Its tabs: link to a project, color…', icon: 'tag', run: () => actions.folderGroup(folderGroupOf(s).folder) },
-      { separator: true },
-      at > 0 && { label: 'Move up', icon: 'arrowUp', run: () => moveSection(s, -1) },
-      at < live.length - 1 && { label: 'Move down', icon: 'arrowUp', run: () => moveSection(s, 1) },
       { label: 'Close here (it stays where it is)', icon: 'x', run: () => closeSection(s) },
     ];
   };
@@ -1754,7 +1894,8 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       onForget=${(p) => forget(p).then(() => toast(`${folderLabel(p)} is forgotten here: pick it again to open it (nothing was deleted).`))}
       onCloseShown=${live.length > 1 ? closeSection : null} onForgetRecent=${(p) => saveSettings({ folderRecent: (getSettings().folderRecent ?? []).filter((x) => x !== p) })} />`}
     ${confirm && html`<${DeleteDialog} entries=${confirm} onConfirm=${() => remove(confirm)} onClose=${() => (setConfirm(null), list.current?.focus())} />`}
-    ${exists && html`<${ExistsDialog} names=${exists.names} target=${exists.target} onChoose=${(how) => (setExists(null), exists.run(how))} onClose=${() => (setExists(null), list.current?.focus())} />`}
+    ${exists && html`<${ExistsDialog} names=${exists.names} target=${exists.target} sources=${exists.sources} onChoose=${(how) => (setExists(null), exists.run(how))} onClose=${() => (setExists(null), list.current?.focus())}
+      onCompare=${(row) => (setExists(null), actions.compareDiskFiles(row.target, row.source), toast('Nothing was copied or moved: do it again when you are done comparing.', { timeout: 7000 }))} />`}
     ${archiveDialog?.kind === 'extract' &&
     html`<${ExtractDialog} entry=${archiveDialog.entry} folderName=${baseName(dirOf(archiveDialog.entry.path))}
       onExtract=${(opts) => (setArchiveDialog(null), extractArchive(archiveDialog.entry, opts))} onClose=${() => (setArchiveDialog(null), list.current?.focus())} />`}

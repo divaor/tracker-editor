@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addTab, closeTab, dropIndex, EMPTY_TABS, fromWsl, moveTab, oscCwd, shown, sideOf, splitTab, tabName, unsplit, useTab } from '../app/js/terminalTabs.js';
+import { addTab, closeTab, dropIndex, EMPTY_TABS, fromWsl, moveTab, oscCwd, rightClickDoes, rightClickPastes, shown, sideOf, splitTab, tabName, unsplit, useTab } from '../app/js/terminalTabs.js';
 
 const three = () => ['a', 'b', 'c'].reduce((s, k) => addTab(s, k), EMPTY_TABS);
 
@@ -103,4 +103,18 @@ test('the folder a shell says it is in', () => {
   assert.equal(fromWsl('/mnt/c/Users/Me'), 'C:\\Users\\Me');
   assert.equal(fromWsl('/home/me/app', 'Ubuntu'), '\\\\wsl.localhost\\Ubuntu\\home\\me\\app');
   assert.equal(fromWsl('/home/me'), null);
+});
+
+test('right-click: copies the selection, else pastes (Windows by default); the menu with Shift, by touch, and for programs that take the mouse', () => {
+  assert.equal(rightClickPastes(undefined, 'win32'), true);
+  assert.equal(rightClickPastes(null, 'darwin'), false);
+  assert.equal(rightClickPastes('paste', 'linux'), true);
+  assert.equal(rightClickPastes('menu', 'win32'), false);
+  assert.equal(rightClickDoes({ pastes: true }), 'paste');
+  assert.equal(rightClickDoes({ pastes: true, selected: true }), 'copy');
+  assert.equal(rightClickDoes({ pastes: false, selected: true }), 'menu');
+  assert.equal(rightClickDoes({ pastes: true, shift: true }), 'menu');
+  assert.equal(rightClickDoes({ pastes: true, touch: true }), 'menu');
+  assert.equal(rightClickDoes({ pastes: true, appMouse: true }), 'menu', 'vim, htop: the click is theirs');
+  assert.equal(rightClickDoes({ pastes: true, appMouse: true, tmux: true }), 'paste', "the tmux Tinta keeps it in");
 });

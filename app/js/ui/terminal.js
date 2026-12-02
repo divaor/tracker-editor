@@ -2,13 +2,14 @@ import { html, useEffect, useLayoutEffect, useReducer, useRef, useState } from '
 import { getSettings, saveSettings } from '../settings.js';
 import { server, servers } from '../servers.js';
 import { loginLabel, serverDraftOf } from '../sshCommand.js';
-import { dropIndex, tabName } from '../terminalTabs.js';
+import { dropIndex, rightClickDoes, rightClickPastes, tabName } from '../terminalTabs.js';
 import {
   activeTerminal,
   attach,
   clearTerminal,
   closeTerminal,
   copyFromTerminal,
+  copyOrPaste,
   fitSoon,
   fitTerminalAgain,
   focusTerminal,
@@ -26,6 +27,7 @@ import {
   splitTerminals,
   terminalFolder,
   terminalHasSelection,
+  terminalTakesMouse,
   terminals,
   terminalShown,
   unsplitTerminals,
@@ -347,6 +349,23 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
       list.length > 1 && { label: 'Close the others', icon: 'x', run: () => list.filter((x) => x !== s).forEach(closeTerminal) },
     ];
   };
+  // A right-click on a terminal's screen copies the selection or pastes (setting terminalRightClick;
+  // by default on Windows, as its console and Windows Terminal do), else shows its menu: the
+  // capture handlers keep the click from xterm (no word selected on a Mac) and from a program that
+  // takes the mouse only when it is the tmux the terminal is kept in.
+  const screenOf = (e) => (e.target.closest?.('.terminal-offer') ? null : byKey(e.target.closest?.('.terminal-screen')?.dataset.key));
+  const rightClick = (e) => {
+    const s = screenOf(e);
+    if (!s || s.exited) return 'menu';
+    return rightClickDoes({
+      pastes: rightClickPastes(settings.terminalRightClick, window.desktop?.platform),
+      shift: e.shiftKey,
+      touch: touch || e.sourceCapabilities?.firesTouchEvents === true,
+      selected: terminalHasSelection(s),
+      appMouse: terminalTakesMouse(s),
+      tmux: s.tmux,
+    });
+  };
   const screenMenu = (s) => [
     { label: 'Copy (Ctrl+Shift+C)', icon: 'copy', disabled: !terminalHasSelection(s), run: () => copyFromTerminal(s) },
     { label: 'Paste (Ctrl+Shift+V)', icon: 'clipboard', run: () => pasteIntoTerminal(s) },
@@ -424,6 +443,15 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
     </div>
     <div class="terminal-screens ${split ? 'split' : ''}" ref=${screens} style=${{ '--terminal-split': `${(ratio * 100).toFixed(1)}%` }}
       onDragOver=${overScreens} onDragLeave=${(e) => !screens.current.contains(e.relatedTarget) && setZone(null)} onDrop=${dropOnScreens}
+      onMouseDownCapture=${(e) => e.button === 2 && rightClick(e) !== 'menu' && e.stopPropagation()}
+      onMouseUpCapture=${(e) => e.button === 2 && rightClick(e) !== 'menu' && e.stopPropagation()}
+      onContextMenuCapture=${(e) => {
+        const what = rightClick(e);
+        if (what === 'menu') return;
+        e.preventDefault();
+        e.stopPropagation();
+        copyOrPaste(screenOf(e), what);
+      }}
       onContextMenu=${(e) => {
         const s = byKey(e.target.closest?.('.terminal-screen')?.dataset.key) ?? current;
         if (!s || e.target.closest?.('.terminal-offer')) return;

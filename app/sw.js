@@ -7,7 +7,7 @@
 // builds made after scripts/drawio.mjs; files.json lists it) is neither: it runs in a frame
 // sandboxed without allow-same-origin, an opaque origin no service worker controls, so its
 // files come from the server (and the browser's HTTP cache) every time.
-const CACHE = 'editor-v0.58.0';
+const CACHE = 'editor-v0.59.0';
 const INBOX = 'editor-inbox'; // shared files waiting for the app (see js/inbox.js)
 const ASSETS = [
   './',
@@ -119,6 +119,7 @@ const ASSETS = [
   'js/lspTools.js',
   'js/ui/languageServers.js',
   'js/errorHelp.js',
+  'js/existing.js',
   'js/ui/palette.js',
   'js/previews.js',
   'js/reader.js',

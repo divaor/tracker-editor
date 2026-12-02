@@ -326,6 +326,15 @@ export function createMirrorActions({ actions, setDialog, flush = () => {}, runI
     ];
   }
 
+  /** The same as one submenu (0.59): "Mirror with <server>" (or "with this computer"), `extra` items after them; null outside a mirror. */
+  function menu(paths, { dir = false, extra = [] } = {}) {
+    const list = items(paths, { dir });
+    if (!list.length) return null;
+    const f = inOneMirror(paths);
+    const here = f.side === 'local';
+    return { label: here ? `Mirror with ${serverNameOf(f.mirror)}` : 'Mirror with this computer', icon: 'sync', items: [...list, ...extra] };
+  }
+
   /** A command (palette, keys) or Folders' pick: 'upload' | 'download' | 'compare' | 'sync' | 'history'. */
   function act(id, paths, { dir = false } = {}) {
     const f = inOneMirror(paths);
@@ -359,6 +368,7 @@ export function createMirrorActions({ actions, setDialog, flush = () => {}, runI
     mirrorCheckTab: checkTab,
     mirrorAfterSave: afterSave,
     mirrorItems: items,
+    mirrorMenu: menu,
     mirrorAct: act,
     mirrorCommand: command,
     /** Folders' Mirror on a server…: a folder here kept with one on a server, by hand at first. */

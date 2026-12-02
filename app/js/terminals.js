@@ -17,7 +17,7 @@ import { isKeyFor } from './keys.js';
 import { outputTail } from './errorHelp.js';
 import { findFileRefs } from './fileRefs.js';
 import { cleanVars, findTerminalPaths, formOf } from './terminalPaths.js';
-import { keepsFirstSize, loginWithin } from './sshCommand.js';
+import { keepsFirstSize, loginWithin, looksLaidOutElsewhere } from './sshCommand.js';
 import { getSettings, resolvedTheme } from './settings.js';
 import { addTab, closeTab, commandEnded, commandLine, commandStarted, EMPTY_TABS, endMark, fromWsl, moveTab, oscCwd, shown, splitTab, terminalVariable, unsplit, useTab, withVariable } from './terminalTabs.js';
 
@@ -260,7 +260,7 @@ export function terminalOutput(s, { lines = 1000, chars = 400_000 } = {}) {
 function ended(s, code) {
   s.exited = true;
   s.code = code;
-  s.sizeCheck = null;
+  dropSizeCheck(s);
   if (s.fixed) fitTerminalAgain(s);
   // A run waiting for its command to end: the shell ended first.
   for (const w of s.waiters.splice(0)) w(null);
@@ -324,7 +324,8 @@ async function start(s) {
     s.code = null;
     s.fixed = null;
     // A server's shell: the size it was given now is the one an old Windows server keeps.
-    s.sizeCheck = s.connId !== 'local' ? { from: markHere(s.term), size: { cols, rows }, until: Date.now() + SIZE_CHECK_MS } : null;
+    dropSizeCheck(s);
+    s.sizeCheck = s.connId !== 'local' ? sizeCheckFrom(markHere(s.term), { cols, rows }) : null;
     if (before?.data) s.term.write(before.data);
     if (before?.ended) {
       ended(s, before.code);
@@ -373,27 +374,91 @@ function markHere(term) {
 
 // Windows servers before ConPTY (Server 2016, 2012 R2) keep the size a session began with and lay
 // every row out for it (a window change does nothing), so a terminal that fits its place again
-// runs their rows together, prints a line again at each key and breaks progress bars. A login's
-// (or a server terminal's) first output is looked at for their banner (sshCommand.js
-// keepsFirstSize) for SIZE_CHECK_MS; found, the terminal keeps that size until it ends.
-const SIZE_CHECK_MS = 30000;
-const SIZE_CHECK_ROWS = 60;
-function checkFirstSize(s) {
+// runs their rows together, prints a line again at each key and breaks progress bars. A server
+// terminal, and an ssh login in a terminal here, is looked at for it from its start (`sizeCheck`):
+// - its first output for their banner (sshCommand.js keepsFirstSize), up to BANNER_ENTERS lines
+//   typed (a password, a first command: `powershell` from cmd) and BANNER_ROWS rows, however long
+//   signing in takes (until 0.59 it looked for 30 s, and a password typed slowly missed it);
+// - for as long as it runs, while the terminal is not at the size it began with, the rows since
+//   the line typed now began for what such a server does to them (looksLaidOutElsewhere: the
+//   prompt again at each key, rows run together at its width): PowerShell 7 and a banner left
+//   out (-NoLogo) say nothing first.
+// Found, the terminal keeps that size until it (or its login) ends, or Fit anyway.
+const BANNER_ENTERS = 4;
+const BANNER_ROWS = 160;
+const LINE_ROWS = 200;
+const CHECK_EVERY_MS = 150;
+
+const sizeCheckFrom = (from, size, login = false) => ({ from, size, login, looked: 0, enters: 0, line: null, far: false, timer: null });
+
+const rowsBetween = (buffer, from, to) => {
+  const rows = [];
+  for (let y = from; y <= to; y++) rows.push(buffer.getLine(y)?.translateToString(true) ?? '');
+  return rows;
+};
+
+// The size check let go of (the session or login ended, or the size is kept now).
+function dropSizeCheck(s) {
+  const check = s.sizeCheck;
+  if (!check) return;
+  clearTimeout(check.timer);
+  check.line?.dispose?.();
+  // A login's start is its entry in s.logins too; a server terminal's is the check's own.
+  if (!check.login) check.from?.dispose?.();
+  s.sizeCheck = null;
+}
+
+// A line typed ends (Enter, Ctrl+C): what comes next is looked at from the row it was typed on.
+function lineTyped(s, data) {
+  const check = s.sizeCheck;
+  if (!check) return;
+  const ends = (data.match(/[\r\x03]/g) ?? []).length;
+  if (!ends) return;
+  check.enters += ends;
+  check.line?.dispose?.();
+  check.line = markHere(s.term);
+  check.far = false;
+}
+
+// Looked at a moment after output comes (at most every CHECK_EVERY_MS).
+function checkSoon(s) {
+  const check = s.sizeCheck;
+  if (!check || check.timer || s.fixed) return;
+  check.timer = setTimeout(() => {
+    check.timer = null;
+    if (s.sizeCheck === check) checkOldServer(s);
+  }, CHECK_EVERY_MS);
+}
+
+function checkOldServer(s) {
   const check = s.sizeCheck;
   if (!check || s.fixed) return;
   const buffer = s.term.buffer.normal;
-  const from = check.from && !check.from.isDisposed ? check.from.line : null;
   const to = buffer.baseY + buffer.cursorY;
-  if (from === null || Date.now() > check.until || to - from > SIZE_CHECK_ROWS) {
-    s.sizeCheck = null;
+  // The banner: the rows written since the last look (and the two before, which a write may have
+  // left half done), while signing in and the first lines typed.
+  if (check.from?.isDisposed) check.from = null;
+  if (check.from && check.enters <= BANNER_ENTERS && to - check.from.line <= BANNER_ROWS) {
+    const start = Math.max(check.from.line, check.from.line + check.looked - 2);
+    check.looked = Math.max(check.looked, to - check.from.line);
+    const said = to >= start && keepsFirstSize(rowsBetween(buffer, start, to).join('\n'));
+    if (said) return keepFirstSize(s, said.why);
+  }
+  // What such a server does to the rows, once the terminal is not at the size it began with.
+  if (s.term.cols === check.size.cols && s.term.rows === check.size.rows) return;
+  const line = check.line && !check.line.isDisposed ? check.line.line : check.from?.line;
+  if (line == null || check.far) return;
+  if (to - line > LINE_ROWS) {
+    check.far = true;
     return;
   }
-  const lines = [];
-  for (let y = from; y <= to; y++) lines.push(buffer.getLine(y)?.translateToString(true) ?? '');
-  const said = keepsFirstSize(lines.join('\n'));
-  if (!said) return;
-  s.sizeCheck = null;
-  keepTerminalSize(s, { ...check.size, why: said.why, login: Boolean(check.login) });
+  if (looksLaidOutElsewhere(rowsBetween(buffer, line, to), { cols: check.size.cols })) keepFirstSize(s, '');
+}
+
+function keepFirstSize(s, why) {
+  const { size, login } = s.sizeCheck;
+  dropSizeCheck(s);
+  keepTerminalSize(s, { ...size, why, login });
 }
 
 /**
@@ -412,6 +477,8 @@ export function keepTerminalSize(s, size = null) {
 export function fitTerminalAgain(s) {
   if (!s?.fixed) return;
   s.fixed = null;
+  // Fitted again by hand (or its login ended): not looked at again.
+  dropSizeCheck(s);
   if (s.el && !s.el.hidden) fitSoon(s);
   changed();
 }
@@ -491,7 +558,7 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
       const open = s.logins.at(-1);
       if (open && !open.end) open.end = markHere(term) ?? { line: term.buffer.normal.baseY + term.buffer.normal.cursorY, isDisposed: false };
       // The login ended: the terminal fits its place again.
-      s.sizeCheck = null;
+      if (s.sizeCheck?.login) dropSizeCheck(s);
       if (s.fixed?.login) fitTerminalAgain(s);
       if (s.running) (s.running = null), changed();
       for (const w of s.waiters.splice(0)) w(end);
@@ -513,7 +580,8 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
         const start = login && markHere(term);
         if (start) {
           // The size the server is told as it connects: an old Windows server keeps it.
-          s.sizeCheck = { from: start, size: { cols: term.cols, rows: term.rows }, until: Date.now() + SIZE_CHECK_MS, login: true };
+          dropSizeCheck(s);
+          s.sizeCheck = sizeCheckFrom(start, { cols: term.cols, rows: term.rows }, true);
           s.logins.push({ start, end: null, login });
           for (const old of s.logins.splice(0, Math.max(0, s.logins.length - 20))) (old.start.dispose?.(), old.end?.dispose?.());
         }
@@ -527,6 +595,7 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     return onCwd(633)(data);
   });
   term.onData((data) => {
+    if (s.sizeCheck) lineTyped(s, data);
     if (s.exited) {
       if (data === '\r' && !s.starting) {
         term.write('\r\n');
@@ -604,7 +673,7 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
   // Output written: what a Terminals tab keeps is saved again only after some.
   term.onWriteParsed(() => {
     s.writes += 1;
-    if (s.sizeCheck) checkFirstSize(s);
+    if (s.sizeCheck) checkSoon(s);
   });
   sessions.push(s);
   setTabs(s.host, addTab(tabsOf(s.host), s.key));
@@ -851,6 +920,19 @@ export const clearTerminal = (s = activeTerminal()) => s?.term.clear();
 export const copyFromTerminal = (s = activeTerminal()) => s && copySelection(s.term);
 export const pasteIntoTerminal = (s = activeTerminal()) => s && pasteInto(s.term);
 export const terminalHasSelection = (s = activeTerminal()) => Boolean(s?.term.hasSelection());
+/** Whether a program in the terminal takes the mouse itself (vim, htop; tmux). */
+export const terminalTakesMouse = (s) => (s?.term.modes?.mouseTrackingMode ?? 'none') !== 'none';
+
+/** A right-click's copy (the selection is let go then, as in Windows Terminal) or paste, the terminal focused. */
+export function copyOrPaste(s, what) {
+  if (!s) return;
+  if (what === 'copy') {
+    copySelection(s.term);
+    s.term.clearSelection();
+  } else pasteInto(s.term);
+  setActiveTerminal(s);
+  s.term.focus();
+}
 
 /** The colors follow the app's theme. */
 export function retheme() {

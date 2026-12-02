@@ -482,6 +482,7 @@ function foldersBridge() {
     move: inv('folder:move'),
     copy: inv('folder:copy'),
     existing: inv('folder:existing'),
+    existingCompare: inv('folder:existing-compare'),
     archiveList: inv('archive:list'),
     archiveExtract: inv('archive:extract'),
     archiveCompress: inv('archive:compress'),

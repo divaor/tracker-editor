@@ -381,3 +381,34 @@ export function keepsFirstSize(text) {
   if (v && (Number(v[1]) < 10 || Number(v[3]) < CONPTY_BUILD)) return { why: `Windows ${v[1]}.${v[2]}.${v[3]}` };
   return null;
 }
+
+// A Windows prompt: PowerShell's "PS C:\x>" (also on a share, or a provider's path) or cmd's "C:\x>".
+// Paths hold no "<", ">", "|" or '"', so the prompt ends at the first ">".
+const WINDOWS_PROMPT = /(?:PS )?(?:[A-Za-z]:\\|\\\\[^\\\s<>|"]+\\|Microsoft\.PowerShell\.Core\\FileSystem::)[^<>|"\r\n]*>/g;
+/** How many times a Windows prompt repeats before a row counts as one shown again at each key. */
+export const PROMPT_REPEATS = 4;
+
+/**
+ * What the rows of a terminal show since the line typed now began (`rows`: their text) says of a
+ * server that keeps its first size when its session is wider or narrower than the terminal (null
+ * when nothing): the line printed again at each key, each copy on a row of its own (the same prompt
+ * at the start of PROMPT_REPEATS rows or more: no Enter was typed, so one or two are expected), or
+ * its rows running together (`cols`, the width the server lays rows out for: a prompt starting at
+ * that column, or a multiple of it, of a row).
+ */
+export function looksLaidOutElsewhere(rows, { cols = 0 } = {}) {
+  const seen = new Map();
+  for (const row of rows) {
+    WINDOWS_PROMPT.lastIndex = 0;
+    let m;
+    while ((m = WINDOWS_PROMPT.exec(String(row ?? '')))) {
+      const at = m.index;
+      if (at === 0) {
+        const n = (seen.get(m[0]) ?? 0) + 1;
+        seen.set(m[0], n);
+        if (n >= PROMPT_REPEATS) return { repeats: n };
+      } else if (cols > 0 && at % cols === 0) return { runsTogether: at };
+    }
+  }
+  return null;
+}
