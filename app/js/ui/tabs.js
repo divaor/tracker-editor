@@ -888,7 +888,12 @@ const INDENT_SOURCES = {
 
 // The status bar's "Spaces: 4" / "Tab size: 4": tabs or spaces, the width, converting.
 // The text size on this device: Aa opens − 14 px + and the usual size, open while you step.
-function TextSizeButton({ size, actions }) {
+// In a Terminals tab (`terminal`: { usual, min, max }) the terminals' own size.
+function TextSizeButton({ size, actions, terminal = null }) {
+  const usual = terminal?.usual ?? DEFAULT_FONT;
+  const min = terminal?.min ?? MIN_FONT;
+  const max = terminal?.max ?? MAX_FONT;
+  const what = terminal ? 'Terminal text size' : 'Text size';
   const [at, setAt] = useState(null);
   const button = useRef(null);
   const box = useRef(null);
@@ -910,7 +915,7 @@ function TextSizeButton({ size, actions }) {
   }, [at]);
   const step = (n) => actions.textSize(n, { quiet: true });
   return html`<button type="button" ref=${button} class="status-item status-btn-text status-text-size" aria-haspopup="dialog" aria-expanded=${Boolean(at)}
-      aria-label=${`Text size: ${size} px`} title=${`Text size: ${size} px. Ctrl+= and Ctrl+- (or Ctrl+wheel, or pinch on a phone) change it, Ctrl+0 the usual size.`}
+      aria-label=${`${what}: ${size} px`} title=${`${what}: ${size} px. Ctrl+= and Ctrl+- (or ${terminal ? 'a pinch on the terminal' : 'Ctrl+wheel, or pinch on a phone'}) change it, Ctrl+0 the usual size.`}
       onClick=${(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         // The size's own message would cover the popup.
@@ -920,11 +925,11 @@ function TextSizeButton({ size, actions }) {
       <span class="aa" aria-hidden="true">A<small>A</small></span><span class="hide-narrow">${size}</span>
     </button>
     ${at &&
-    html`<div class="text-size-pop" ref=${box} role="dialog" aria-label="Text size" style=${{ right: `${at.right}px`, bottom: `${at.bottom}px` }}>
-      <button type="button" class="text-size-step" aria-label="Smaller text" title="Smaller (Ctrl+-)" disabled=${size <= MIN_FONT} onClick=${() => step(-1)}><span class="aa small" aria-hidden="true">A</span>−</button>
-      <span class="text-size-value" aria-live="polite">${size} px</span>
-      <button type="button" class="text-size-step" aria-label="Larger text" title="Larger (Ctrl+=)" disabled=${size >= MAX_FONT} onClick=${() => step(1)}><span class="aa" aria-hidden="true">A</span>+</button>
-      <button type="button" class="btn ghost sm text-size-reset" title="Ctrl+0" disabled=${size === DEFAULT_FONT} onClick=${() => step(0)}>Usual size (${DEFAULT_FONT})</button>
+    html`<div class="text-size-pop" ref=${box} role="dialog" aria-label=${what} style=${{ right: `${at.right}px`, bottom: `${at.bottom}px` }}>
+      <button type="button" class="text-size-step" aria-label="Smaller text" title="Smaller (Ctrl+-)" disabled=${size <= min} onClick=${() => step(-1)}><span class="aa small" aria-hidden="true">A</span>−</button>
+      <span class="text-size-value" aria-live="polite">${terminal ? 'Terminal ' : ''}${size} px</span>
+      <button type="button" class="text-size-step" aria-label="Larger text" title="Larger (Ctrl+=)" disabled=${size >= max} onClick=${() => step(1)}><span class="aa" aria-hidden="true">A</span>+</button>
+      <button type="button" class="btn ghost sm text-size-reset" title="Ctrl+0" disabled=${size === usual} onClick=${() => step(0)}>Usual size (${usual})</button>
     </div>`}`;
 }
 
@@ -993,7 +998,7 @@ function ServerStatus({ lsp, open, actions }) {
   </button>`;
 }
 
-export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false }) {
+export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false, terminalsTab = null }) {
   const setLanguage = (value) => file && actions.patch(file.id, { language: value === 'auto' ? '' : value });
   let state = '';
   const kind = file ? 'synced' : repo ? 'doc' : disk ? (isRemotePath(disk.path) ? 'remote' : 'disk') : null;
@@ -1070,10 +1075,11 @@ export function StatusBar({ recording, big, cursor, language, file, repo, disk, 
     </label>`}
     ${(repo || disk) && !diagram && html`<span class="status-item">${disk?.doc ? documentLabel(disk.name) : language || PLAIN_TEXT}</span>`}
     ${cursor?.indent && html`<${IndentButton} indent=${cursor.indent} actions=${actions} />`}
-    <${TextSizeButton} size=${clampFont(settings.fontSize)} actions=${actions} />
-    <button type="button" class="status-item status-btn-text ${settings.wordWrap ? 'on' : ''}" title="Word wrap (Alt+Z)" aria-pressed=${settings.wordWrap} onClick=${() => saveSettings({ wordWrap: !getSettings().wordWrap })}>
+    <${TextSizeButton} size=${terminalsTab ? terminalsTab.size : clampFont(settings.fontSize)} terminal=${terminalsTab} actions=${actions} />
+    ${!terminalsTab &&
+    html`<button type="button" class="status-item status-btn-text ${settings.wordWrap ? 'on' : ''}" title="Word wrap (Alt+Z)" aria-pressed=${settings.wordWrap} onClick=${() => saveSettings({ wordWrap: !getSettings().wordWrap })}>
       <${Icon} name="wrap" size=${14} /><span class="hide-narrow">Wrap</span>
-    </button>
+    </button>`}
     ${terminalsAvailable() && (terminals?.count && !terminals.shown
       ? html`<button type="button" class="status-item status-btn-text status-terminal hidden-running"
           title=${`${terminals.count} terminal${terminals.count === 1 ? '' : 's'} running, hidden: show ${terminals.count === 1 ? 'it' : 'them'} (Ctrl+\`)`}

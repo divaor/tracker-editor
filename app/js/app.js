@@ -26,7 +26,7 @@ import { withEols } from './textBytes.js';
 import { connIcon, connLabel, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
 import { onServers, placeKinds, refreshPlaceKinds, refreshServers, server, servers, watchServers } from './servers.js';
 import { HostKeyDialog, PromptDialog, ServerDialog, SshImportDialog } from './ui/servers.js';
-import { activeTerminal, allTerminals, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, unsplitTerminals } from './terminals.js';
+import { activeTerminal, allTerminals, applyTerminalFont, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, terminalFontSize, terminalOfElement, terminalTextSize, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, unsplitTerminals } from './terminals.js';
 import { parseRunCommands, quoteFor, runCommandFor, runLine, wslPath } from './runFile.js';
 import { detectFramework, firstMessageLine, FRAMEWORKS, looksLikeTestFile, parseOutput, parseReport, placeFailures, reportExt, summaryText, testAt, testCommand, testLanguage, testsInFile, testStates } from './testRun.js';
 import { TestsPanel } from './ui/tests.js';
@@ -41,6 +41,9 @@ import { offlineBuildLine, reviewQuestion } from './dockerize.js';
 import { findFileRefs, pastedPath, resolveRef } from './fileRefs.js';
 import { claudeAppPrompt, claudeAppUrl, codeAround, errorContextText, EXPLAIN_ERROR, explainProblemAction, fixForErrorAction, fixProblemsAction } from './errorHelp.js';
 import { savedSessionItems, TerminalAgain, TerminalPanel } from './ui/terminal.js';
+import { TerminalCommandsDialog, TerminalKeys } from './ui/terminalKeys.js';
+import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, TERMINAL_FONT } from './terminalInput.js';
+import { useMedia } from './ui/phone.js';
 import { SavedTerminalSessionsDialog, SaveTerminalSessionDialog, TerminalsTab } from './ui/terminalsTab.js';
 import { createLanguageServers } from './lsp.js';
 import { applyTextEdits, changedLanguages, changedLines, codeActionRows, editPlan, formatFirst, languageOptions, lineOf, locations, textChanges, uriPath } from './lspTools.js';
@@ -1892,6 +1895,12 @@ export function App() {
   // Touch screens: typing with the keyboard up (the edit bar instead of the status bar), and the
   // menu a tap on a line number opens ({ key, x, top, bottom }).
   const [editing, setEditing] = useState(false);
+  // Touch screens (0.60): a terminal has the keys (its keys row takes the status bar's place), and
+  // whether the keyboard is up (the row's Keyboard shows or hides it). No terminal panel shows
+  // under a Terminals tab there (it took half a phone's screen for a second terminal).
+  const [terminalFocus, setTerminalFocus] = useState(false);
+  const keyboardUp = useRef(false);
+  const coarse = useMedia('(pointer: coarse)') || isAndroidApp();
   const [lineMenu, setLineMenu] = useState(null);
   // The text's right-click menu: { key, x, y, onName, hasSelection, readOnly, language } (editor.js onTextMenu).
   const [textMenu, setTextMenu] = useState(null);
@@ -2937,6 +2946,12 @@ export function App() {
   actions.toggleWrap = () => saveSettings({ wordWrap: !getSettings().wordWrap });
   /** The text size on this device: a step larger (1) or smaller (-1), or the usual size (0). */
   actions.textSize = (step, { quiet = false } = {}) => {
+    // A terminal in use (a Terminals tab open, or a terminal with the keys): its own size.
+    if (terminalsAvailable() && (activeTerminalsTab() || document.activeElement?.closest?.('.terminal-screen'))) {
+      const next = terminalTextSize(step);
+      if (!quiet) toast(`Terminal text size: ${next} px${next === TERMINAL_FONT ? ' (the usual size)' : ''}`, { key: 'text-size', timeout: 1600 });
+      return;
+    }
     const now = clampFont(getSettings().fontSize);
     const next = step === 0 ? DEFAULT_FONT : stepFont(now, step);
     if (next !== now) saveSettings({ fontSize: next });
@@ -4880,6 +4895,30 @@ export function App() {
     const record = recordOfSaved(saved, { newId: () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}` });
     store.openCompare(record);
   };
+  /**
+   * A terminal on a server over SSH (the + menus, the keys row's Server…, the phone's shell that
+   * has no ssh): `login` (sshCommand.js) a server named already, saved as a connection (or the
+   * one saved for it), else a new connection's dialog; its terminal opens in `host`.
+   */
+  actions.connectTerminalServer = (s = null, login = null, { host = s?.host ?? activeTerminalsTab() ?? PANEL } = {}) => {
+    const open = (conn) => actions.openTerminal(conn.id, '', { host });
+    if (login) {
+      const port = login.port ?? 22;
+      const saved = servers().find((c) => c.protocol === 'sftp' && c.host?.toLowerCase() === login.host.toLowerCase() && (c.port ?? 22) === port && (!login.user || c.user === login.user));
+      return saved ? open(saved) : actions.saveLoginAsServer(s, login, { then: open });
+    }
+    actions.editServer({}, { onSaved: open });
+  };
+  /** The keys row's Keyboard: the phone's keyboard down, or up for the terminal. */
+  actions.terminalKeyboard = (s) => {
+    const field = s?.el?.querySelector('textarea');
+    if (!field) return;
+    if (keyboardUp.current && document.activeElement === field) return field.blur();
+    field.blur();
+    setTimeout(() => field.focus(), 0);
+  };
+  /** Saved terminal commands (the keys row's Commands): the dialog, `text` to start a new one with. */
+  actions.terminalCommands = ({ text = '' } = {}) => setDialog({ type: 'terminalCommands', text });
   actions.saveTerminalSession = (id = activeTerminalsTab()) => (id ? setDialog({ type: 'saveTerminalSession', id }) : toast('Open a Terminals tab first (Ctrl+Shift+`): its terminals are what is saved.'));
   actions.showSavedTerminalSessions = () => setDialog({ type: 'terminalSessions' });
   /** All of a Terminals tab's terminals into the panel, their shells running. */
@@ -4925,7 +4964,7 @@ export function App() {
   const [terminalMenu, setTerminalMenu] = useState(null); // { at, items }
   useEffect(() => {
     // The app's keys that pass a terminal's shell by: switching tabs, the Terminals tab's key, the palette.
-    const passing = new Set(['terminals-tab', 'next-tab', 'prev-tab', 'command-palette']);
+    const passing = new Set(['terminals-tab', 'next-tab', 'prev-tab', 'command-palette', 'text-larger', 'text-smaller', 'text-reset']);
     setKeyHandler((e) => {
       const id = commandOfEvent(e, { accept: (x) => passing.has(x) });
       if (!id) return false;
@@ -4998,6 +5037,7 @@ export function App() {
     toast(`This project’s settings are not trusted, so ${what} ${left.length > 1 ? 'were' : 'was'} left out.`, { timeout: 9000, action: { label: 'Trust…', run: () => actions.trustProject(project.path) } });
   };
   useEffect(() => retheme(), [settings.theme]);
+  useEffect(() => applyTerminalFont(), [settings.terminalFontSize]);
 
   // ---- HTML projects: Run opens the page in the browser, served on 127.0.0.1 (previewServer.cjs) ----
   const webPages = useRef(new Map()); // path → { page, at }: the index.html a stylesheet or script belongs to
@@ -5997,6 +6037,26 @@ export function App() {
     };
   }, []);
 
+  // A terminal with the keys, and the keyboard up or down (touch screens: the terminal keys row).
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const size = () => (vv ? { width: vv.width * vv.scale, height: vv.height * vv.scale } : { width: innerWidth, height: innerHeight });
+    let keyboard = keyboardState(null, size());
+    const onFocus = () => setTimeout(() => setTerminalFocus(Boolean(document.activeElement?.closest?.('.terminal-screen'))), 0);
+    const onResize = () => {
+      keyboard = keyboardState(keyboard, size());
+      keyboardUp.current = keyboard.open;
+    };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', onFocus);
+    vv?.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('focusout', onFocus);
+      vv?.removeEventListener('resize', onResize);
+    };
+  }, []);
+
   // Touch screens: while the text has the focus, the edit bar takes the status bar's place
   // (setting `editBar`). Closing the keyboard (the phone's Back) leaves the focus in the text, so
   // the visible page growing back says it went down: the status bar returns until it is up again.
@@ -6148,6 +6208,8 @@ export function App() {
       'terminals-tab': () => actions.terminalsTab(),
       'terminals-tab-new': () => actions.openTerminalsTab(),
       'terminal-sessions': () => actions.showSavedTerminalSessions(),
+      'terminal-commands': () => actions.terminalCommands(),
+      'terminal-server': () => actions.connectTerminalServer(),
       'terminal-session-save': () => actions.saveTerminalSession(),
       'terminal-move': () => actions.moveTerminal(),
       'terminal-rename': () => actions.renameTerminal(),
@@ -6448,6 +6510,13 @@ export function App() {
     onEnd=${() => saveSettings({ splitRatio: Math.round(splitDrag.current.ratio * 1000) / 1000 })}
     onReset=${() => saveSettings({ splitRatio: 0.5 })} />`;
 
+  // Touch screens: a terminal in use (a Terminals tab open, or one with the keys) gets the keys row
+  // in the status bar's place (setting terminalKeys).
+  const keysHost =
+    terminalsAvailable() && coarse && settings.terminalKeys !== false && (terminalFocus || activeTerminalsTab())
+      ? (terminalOfElement(document.activeElement)?.host ?? activeTerminalsTab() ?? PANEL)
+      : null;
+  const keysShown = keysHost && terminals(keysHost).length > 0 && !(keysHost === PANEL && !terminalShown) ? keysHost : null;
   return html`<div class="app ${sidebar ? 'with-sidebar' : ''} ${panel ? 'with-panel' : ''} view-${view}" style=${settings.sidebarWidth ? { '--sidebar': `${settings.sidebarWidth}px` } : {}}>
     <header class="topbar">
       <button type="button" class="icon-btn" aria-label="Files" title="Files (Ctrl+B)" aria-pressed=${sidebar} onClick=${() => setSidebar(!sidebar)}><${Icon} name="sidebar" /></button>
@@ -6530,11 +6599,14 @@ export function App() {
             onReady=${(api) => (diagramApi = api && { ...api, key: activeKey })} />`}
           ${!activeKey && html`<${Welcome} actions=${actions} desktop=${diskAvailable()} hasFiles=${store.live().length + docs.length > 0} configured=${isLocal(settings) || isSyncConfigured(settings)} />`}
         </div>
-        ${terminalShown && html`<${TerminalPanel} settings=${settings} actions=${actions} onHide=${() => (setTerminalShown(false), focusMain())} />`}
+        ${terminalShown && !(coarse && activeTerminalsTab()) && html`<${TerminalPanel} settings=${settings} actions=${actions} onHide=${() => (setTerminalShown(false), focusMain())} />`}
         <${ReadAloudBar} />
-        ${editing && activeKey && !textGone && !compare && !activeCompare && hostRef.current
+        ${keysShown
+          ? html`<${TerminalKeys} host=${keysShown} actions=${actions} />`
+          : editing && activeKey && !textGone && !compare && !activeCompare && hostRef.current
           ? html`<${EditBar} host=${hostRef.current} actions=${actions} save=${activeDisk ? 'Save' : isLocal(settings) ? null : 'Sync'} />`
-          : html`<${StatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} cursor=${activeKey && !docShown && !diagramShown && !activeCompare && !lockShown ? cursor : null} language=${languageName} diagram=${diagramShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
+          : html`<${StatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} cursor=${activeKey && !docShown && !diagramShown && !activeCompare && !lockShown ? cursor : null} language=${languageName} diagram=${diagramShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup}
+          terminalsTab=${activeTerminalsTab() ? { size: terminalFontSize(), usual: TERMINAL_FONT, min: MIN_TERMINAL_FONT, max: MAX_TERMINAL_FONT } : null} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
           problems=${settings.problems !== false && activeKey ? problems[activeKey] : null} problemsOpen=${panel === 'problems'}
           lsp=${activeKey && settings.languageServers !== false ? lspRef.current?.statusOf(activeKey) : null} lspOpen=${panel === 'servers'}
           git=${activeKey && gitHeads[activeKey] ? { ...gitHeads[activeKey], changes: hostRef.current?.gitChanges(activeKey)?.changes ?? null } : null}
@@ -6572,6 +6644,7 @@ export function App() {
     ${dialog?.type === 'compareFolder' && html`<${CompareFolderDialog} other=${dialog.other} side=${dialog.side} panes=${dialog.panes} openServer=${dialog.openServer} onPick=${dialog.onPick} actions=${actions} onClose=${() => setDialog(null)}
       onNewServer=${() => actions.editServer({}, { back: { ...dialog, openServer: '' }, onSaved: (conn) => setDialog({ ...dialog, openServer: conn.id }) })} />`}
     ${dialog?.type === 'saveCompare' && html`<${SaveCompareDialog} id=${dialog.id} actions=${actions} onClose=${() => setDialog(null)} />`}
+    ${dialog?.type === 'terminalCommands' && html`<${TerminalCommandsDialog} text=${dialog.text} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'saveTerminalSession' && html`<${SaveTerminalSessionDialog} id=${dialog.id} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'terminalSessions' && html`<${SavedTerminalSessionsDialog} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${terminalMenu && html`<${Menu} at=${terminalMenu.at} label="Terminals" items=${terminalMenu.items} onClose=${() => setTerminalMenu(null)} />`}

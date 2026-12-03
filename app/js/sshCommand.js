@@ -412,3 +412,26 @@ export function looksLaidOutElsewhere(rows, { cols = 0 } = {}) {
   }
   return null;
 }
+
+// Android's shell has no ssh (mksh: "ssh: inaccessible or not found"; others "not found",
+// bash "command not found"): Tinta's own SSH connects instead (0.60, terminals.js on the phone).
+export const NO_SSH = /\b(?:ssh|mosh): (?:inaccessible or not found|not found|command not found)/;
+/**
+ * The rows a terminal shows last (`rows`, oldest first) when its shell said it has no ssh: the
+ * line typed (the nearest row above the error with ssh or mosh after a prompt) and its login
+ * (loginCommand; null when it named no server) → { line, login }, or null without that error.
+ */
+export function missingSsh(rows) {
+  const list = (rows ?? []).map((r) => String(r ?? ''));
+  let at = -1;
+  for (let i = list.length - 1; i >= 0; i--) if (NO_SSH.test(list[i])) (at = i), (i = -1);
+  if (at < 0) return null;
+  for (let i = at - 1; i >= Math.max(0, at - 4); i--) {
+    const m = /(?:^|[$#%>]\s+)((?:ssh|mosh)(?:\s.*)?)$/.exec(list[i].trimEnd());
+    if (m) {
+      const line = m[1].trim();
+      return { line, login: loginCommand(line) ?? null };
+    }
+  }
+  return { line: '', login: null };
+}

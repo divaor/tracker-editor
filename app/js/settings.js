@@ -98,6 +98,13 @@ export const DEFAULT_SETTINGS = {
   // A right-click on a terminal (terminalTabs.js rightClickPastes): 'paste' copies the selection, else
   // pastes (the menu with Shift), 'menu' shows the menu; null: paste on Windows, the menu elsewhere.
   terminalRightClick: null,
+  // Terminals' text size (terminalInput.js: null = TERMINAL_FONT, 13), on this device: a pinch on a
+  // terminal, Aa in a Terminals tab, Ctrl+= / Ctrl+- in a terminal, the keys row's A− A+.
+  terminalFontSize: null,
+  // Touch screens: the keys row (ui/terminalKeys.js) in the status bar's place while a terminal is
+  // used (false: the status bar stays). Saved commands it types: [{ id, name, text, enter }].
+  terminalKeys: true,
+  terminalCommands: [],
   // Terminal sessions saved by name (terminalSessions.js: { id, name, terminals, layout, runAgain, savedAt }; kept on this device).
   terminalSessions: [],
   indentGuides: true,

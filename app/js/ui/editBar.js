@@ -10,8 +10,11 @@ let lastRow = 'keys';
 
 const keep = (e) => e.preventDefault();
 
-/** One button of the bar. `repeat`: held down, it presses again and again (the arrows). */
-function Key({ label, icon, title, on, repeat, onPress, cls = '' }) {
+/**
+ * One button of the bar (the terminal's keys row uses it too: ui/terminalKeys.js). `repeat`: held
+ * down, it presses again and again (the arrows). `onPress(event)` (no event for a repeat).
+ */
+export function Key({ label, icon, title, on, repeat, onPress, cls = '', disabled = false }) {
   const timer = useRef(null);
   const repeated = useRef(false);
   const stop = () => {
@@ -32,11 +35,11 @@ function Key({ label, icon, title, on, repeat, onPress, cls = '' }) {
     }, REPEAT_DELAY);
   };
   return html`<button type="button" tabindex="-1" class="edit-key ${cls} ${on ? 'on' : ''}" aria-label=${title ?? label} title=${title ?? label}
-    aria-pressed=${on === undefined ? undefined : String(Boolean(on))}
+    aria-pressed=${on === undefined ? undefined : String(Boolean(on))} disabled=${disabled}
     onPointerDown=${down} onMouseDown=${keep} onPointerUp=${stop} onPointerCancel=${stop} onContextMenu=${keep}
-    onClick=${() => {
+    onClick=${(e) => {
       if (repeated.current) return void (repeated.current = false);
-      onPress();
+      onPress(e);
     }}>
     ${icon && html`<${Icon} name=${icon} size=${17} />`}${label && html`<span>${label}</span>`}
   </button>`;

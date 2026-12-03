@@ -592,7 +592,7 @@ public class TrackerNativePlugin extends Plugin {
                 new android.app.AlertDialog.Builder(getActivity())
                     .setTitle("Allow access to your files")
                     .setMessage(
-                        "To open folders on this phone, Tracker Editor needs access to its files (Android calls it All files access). It only opens the folders you pick."
+                        "To open folders on this phone, Tinta needs access to its files (Android calls it All files access). It only opens the folders you pick."
                     )
                     .setPositiveButton("Allow", (d, w) -> askForStorage())
                     .setNegativeButton("Not now", null)

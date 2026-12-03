@@ -23,6 +23,7 @@ import {
   renameTerminal,
   setActiveTerminal,
   setTerminalOffer,
+  setTerminalSshHint,
   showTerminalOn,
   splitTerminals,
   terminalFolder,
@@ -153,6 +154,22 @@ function OfferBar({ s, actions }) {
   </div>`;
 }
 
+// No ssh command here (the phone's shell never has one; terminals.js sshHint): Tinta's own SSH connects instead, the
+// server it named saved as a connection (its files in Folders too) and a terminal opened on it.
+function SshHint({ s, actions }) {
+  const { login } = s.sshHint;
+  const gone = () => (setTerminalSshHint(s, null), focusTerminal(s));
+  const connect = () => (setTerminalSshHint(s, null), actions.connectTerminalServer(s, login));
+  return html`<div class="terminal-offer terminal-ssh-hint" role="status">
+    <${Icon} name="server" size=${14} />
+    <span class="terminal-offer-text">${window.desktop?.platform === 'android' ? 'This phone has' : 'There is'} no <code>ssh</code> command${window.desktop?.platform === 'android' ? '' : ' here'}, but Tinta connects over SSH itself${login ? html`: <strong>${loginLabel(login)}</strong>` : ''}. Its terminal opens here, and its files show in Folders.</span>
+    <span class="terminal-offer-actions">
+      <button type="button" class="btn sm primary" onClick=${connect}><${Icon} name="server" size=${13} />${login ? 'Connect' : 'Connect to a server…'}</button>
+      <button type="button" class="icon-btn xs" aria-label="Dismiss" title="Dismiss" onClick=${gone}><${Icon} name="x" size=${13} /></button>
+    </span>
+  </div>`;
+}
+
 // A terminal kept at the size its server began with (an old Windows server: terminals.js).
 function SizeNote({ s }) {
   const f = s.fixed;
@@ -250,9 +267,8 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
         ]
       : [{ label: KINDS.disk.label, icon: 'disk', hint: actions.localTerminalDir() || 'Your home folder', run: here }]),
     { separator: true },
-    ...(sftp.length
-      ? sftp.map((c) => ({ label: connLabel(c), hint: connDetail(c), icon: connIcon(c), run: () => open(c.id) }))
-      : [{ label: 'Connect to a server…', icon: 'server', run: () => actions.editServer() }]),
+    ...sftp.map((c) => ({ label: connLabel(c), hint: connDetail(c), icon: connIcon(c), run: () => open(c.id) })),
+    { label: sftp.length ? 'Connect to a new server…' : 'Connect to a server…', icon: 'plus', hint: 'SSH: a terminal there, its files in Folders', run: () => actions.connectTerminalServer(current, null, { host }) },
     ...(host === PANEL ? [{ separator: true }, { key: 'tabs-new', label: 'Open a Terminals tab', icon: 'terminal', hint: 'Full size, several terminals; it comes back as it was (Ctrl+Shift+`)', run: () => actions.openTerminalsTab() }] : []),
     ...(savedSessionItems(actions).length ? [{ separator: true }, ...savedSessionItems(actions)] : []),
     ...(host === PANEL ? againItems(actions) : []),
@@ -419,7 +435,7 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
   const offerOn = (side) => {
     const s = split ? split[side] : side === 'left' ? current : null;
     if (!s) return null;
-    return html`${s.fixed && html`<${SizeNote} key=${`size-${s.key}`} s=${s} />`}${s.offer && html`<${OfferBar} key=${s.key} s=${s} actions=${actions} />`}`;
+    return html`${s.fixed && html`<${SizeNote} key=${`size-${s.key}`} s=${s} />`}${s.sshHint && html`<${SshHint} key=${`ssh-${s.key}`} s=${s} actions=${actions} />`}${s.offer && html`<${OfferBar} key=${s.key} s=${s} actions=${actions} />`}`;
   };
   const startRatio = useRef(ratio);
   const ratioNow = useRef(ratio);

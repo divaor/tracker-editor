@@ -3,6 +3,7 @@ import { KeysCard } from './keysCard.js';
 import { TintaCommandSection } from './tintaCommand.js';
 import { localShells } from '../terminals.js';
 import { rightClickPastes } from '../terminalTabs.js';
+import { clampTerminalFont, MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, TERMINAL_FONT } from '../terminalInput.js';
 import { clampFont, DEFAULT_FONT } from '../textSize.js';
 import { DEFAULT_LLM_URL } from '../llm.js';
 import { API_PROVIDERS, connectionOf, createModelClient, keySecret, providerOf } from '../providers.js';
@@ -289,6 +290,15 @@ function EditorCard({ settings, actions }) {
           <option value="paste">Copies the selection, else pastes</option>
           <option value="menu">Shows the menu</option>
         </select>
+      </${Field}>`}
+      ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalKeys !== false} label="Keys row for terminals on touch screens" hint="Esc, Tab, Ctrl, Alt, arrows, Home/End, PgUp/PgDn, symbols and saved commands in the status bar's place while a terminal is in use. A finger scrolls a terminal, two fingers change its text size, a long press selects a word."
+        onChange=${(v) => saveSettings({ terminalKeys: v })} />`}
+      ${window.desktop?.terminal && html`<${Field} label="Terminal text size" hint=${`On this device: also Aa in a Terminals tab, Ctrl+= and Ctrl+- in a terminal, or a pinch on a touch screen (usual: ${TERMINAL_FONT})`}>
+        <span class="terminal-size-field">
+          <input type="number" min=${MIN_TERMINAL_FONT} max=${MAX_TERMINAL_FONT} step="1" value=${clampTerminalFont(settings.terminalFontSize ?? undefined)}
+            onChange=${(e) => saveSettings({ terminalFontSize: clampTerminalFont(e.currentTarget.value) })} />
+          <button type="button" class="btn sm ghost" onClick=${() => actions.terminalCommands()}><${Icon} name="list" size=${14} />Saved terminal commands…</button>
+        </span>
       </${Field}>`}
       ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalLinkFolders !== false} label="A path clicked in a terminal shows its folder in Folders" hint="The file opens in a tab and its folder shows beside the folders in Folders, the file picked (a folder shown already is only revealed). On a server, or on the server an ssh login in the terminal reaches. Off: only the file opens."
         onChange=${(v) => saveSettings({ terminalLinkFolders: v })} />`}

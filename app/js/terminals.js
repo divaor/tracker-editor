@@ -17,8 +17,9 @@ import { isKeyFor } from './keys.js';
 import { outputTail } from './errorHelp.js';
 import { findFileRefs } from './fileRefs.js';
 import { cleanVars, findTerminalPaths, formOf } from './terminalPaths.js';
-import { keepsFirstSize, loginWithin, looksLaidOutElsewhere } from './sshCommand.js';
-import { getSettings, resolvedTheme } from './settings.js';
+import { keepsFirstSize, loginWithin, looksLaidOutElsewhere, missingSsh, NO_SSH } from './sshCommand.js';
+import { getSettings, resolvedTheme, saveSettings } from './settings.js';
+import { clampTerminalFont, flingStep, flingVelocity, keySequence, pinchTerminalFont, selectionBetween, stepTerminalFont, takeLines, wordRange, withModifiers } from './terminalInput.js';
 import { addTab, closeTab, commandEnded, commandLine, commandStarted, EMPTY_TABS, endMark, fromWsl, moveTab, oscCwd, shown, splitTab, terminalVariable, unsplit, useTab, withVariable } from './terminalTabs.js';
 
 let lib = null; // { Terminal, FitAddon, SerializeAddon }
@@ -275,7 +276,9 @@ function wire() {
   wired = true;
   bridge().onData(({ id, data }) => {
     const s = byId(id);
-    if (s) s.term.write(data);
+    // No ssh here (the phone's shell never has one): once written, its terminal offers Tinta's own SSH (sshHint).
+    if (s && s.connId === 'local' && NO_SSH.test(data)) s.term.write(data, () => noteMissingSsh(s));
+    else if (s) s.term.write(data);
     else {
       const e = keepEarly(id);
       if (e.data.length < 262144) e.data += data;
@@ -494,7 +497,7 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
   const at = restore?.text ? { cols: restore.cols || lastSize.cols, rows: restore.rows || lastSize.rows } : lastSize;
   const term = new Terminal({
     fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace',
-    fontSize: 13,
+    fontSize: terminalFontSize(),
     lineHeight: 1.15,
     cursorBlink: true,
     scrollback: 10000,
@@ -595,6 +598,13 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     return onCwd(633)(data);
   });
   term.onData((data) => {
+    // Ctrl or Alt tapped in the keys row: the next character typed comes with it.
+    if (s.armed && [...data].length === 1 && data >= ' ') {
+      const { ctrl, alt, done } = s.armed;
+      s.armed = null;
+      data = withModifiers(data, { ctrl, alt });
+      done?.();
+    }
     if (s.sizeCheck) lineTyped(s, data);
     if (s.exited) {
       if (data === '\r' && !s.starting) {
@@ -670,6 +680,14 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     if (mod && !e.shiftKey && !e.altKey && key === 'v') return e.preventDefault(), pasteInto(term), false;
     return true;
   });
+  // Text selected or let go: the keys row (touch screens) offers Copy while there is some.
+  let hadSelection = false;
+  term.onSelectionChange(() => {
+    if (term.hasSelection() !== hadSelection) {
+      hadSelection = term.hasSelection();
+      changed();
+    }
+  });
   // Output written: what a Terminals tab keeps is saved again only after some.
   term.onWriteParsed(() => {
     s.writes += 1;
@@ -697,6 +715,7 @@ export function attach(s, container, { shown = true } = {}) {
     s.el.addEventListener('focusout', () => bridge()?.ownKeys(false));
     // Keys typed here are the shell's: the app's shortcuts (Ctrl+P, Escape…) do not see them.
     for (const type of ['keydown', 'keypress', 'keyup']) s.el.addEventListener(type, (e) => e.stopPropagation());
+    wireTouch(s);
   }
   if (s.el.parentNode !== container) container.append(s.el);
   s.el.hidden = !shown;
@@ -727,6 +746,240 @@ export function fitSoon(s) {
 
 export function focusTerminal(s = activeTerminal()) {
   s?.term.focus();
+}
+
+// ---- Touch screens (0.60): a finger scrolls (and flings), two fingers pinch the text size, a
+// long press selects the word under it (then the finger, still down, makes the selection longer).
+// xterm's own touch handling only moved its scrollbar a little and could not select. ----
+const MOVE_SLOP = 10;
+const LONG_PRESS_MS = 450;
+
+/** The screen's rectangle and one cell's size, or null while it is not laid out. */
+function cellBox(s) {
+  const screen = s.el?.querySelector('.xterm-screen');
+  if (!screen || !s.term.cols || !s.term.rows) return null;
+  const rect = screen.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return { rect, w: rect.width / s.term.cols, h: rect.height / s.term.rows };
+}
+/** The buffer cell under a point ({ col, row }: row counted from the buffer's top), or null. */
+function cellAt(s, x, y) {
+  const box = cellBox(s);
+  if (!box) return null;
+  const col = Math.max(0, Math.min(s.term.cols - 1, Math.floor((x - box.rect.left) / box.w)));
+  const row = Math.max(0, Math.min(s.term.rows - 1, Math.floor((y - box.rect.top) / box.h)));
+  return { col, row: row + s.term.buffer.active.viewportY };
+}
+
+/**
+ * `lines` (+ toward the end) as a finger asks: the scrollback, or for a program on the whole
+ * screen what it takes: wheel turns where the finger is when it takes the mouse (tmux, htop),
+ * else the arrows (less, man, vim), as Termux does.
+ */
+function scrollTerminal(s, lines, at) {
+  if (!lines) return;
+  const term = s.term;
+  if (terminalTakesMouse(s)) {
+    const box = cellBox(s);
+    const target = (at && document.elementFromPoint(at.x, at.y)) || s.el.querySelector('.xterm-screen');
+    const h = box?.h ?? 16;
+    for (let i = 0; i < Math.abs(lines); i++) {
+      target?.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(lines) * h, deltaMode: 0, clientX: at?.x ?? 0, clientY: at?.y ?? 0, bubbles: true, cancelable: true }));
+    }
+  } else if (term.buffer.active.type === 'alternate') {
+    if (s.id && !s.exited) term.input(keySequence(lines > 0 ? 'ArrowDown' : 'ArrowUp', { appCursor: term.modes.applicationCursorKeysMode }).repeat(Math.abs(lines)), true);
+  } else term.scrollLines(lines);
+}
+// At the top or the end of the scrollback: a fling stops there.
+const atEdge = (s, dir) => {
+  const b = s.term.buffer.active;
+  return b.type === 'normal' && (dir < 0 ? b.viewportY <= 0 : b.viewportY >= b.baseY);
+};
+
+/** Selects the word under a point (a long press); returns the anchor a finger then extends from. */
+export function selectWordAt(s, x, y) {
+  const cell = s && cellAt(s, x, y);
+  if (!cell) return null;
+  const text = s.term.buffer.active.getLine(cell.row)?.translateToString(false) ?? '';
+  const { start, end } = wordRange(text, cell.col);
+  const anchor = end > start ? { col: start, row: cell.row, len: end - start } : { col: cell.col, row: cell.row, len: 1 };
+  s.term.select(anchor.col, anchor.row, anchor.len);
+  return anchor;
+}
+
+function wireTouch(s) {
+  const el = s.el;
+  let t = null;
+  let fling = 0;
+  const stopFling = () => {
+    cancelAnimationFrame(fling);
+    fling = 0;
+  };
+  const spread = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  const stop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  // Pixels the content moves (+ toward the end), as lines.
+  const move = (px, at) => {
+    const { lines, acc } = takeLines(t?.acc ?? 0, px, cellBox(s)?.h);
+    if (t) t.acc = acc;
+    scrollTerminal(s, lines, at);
+    return lines;
+  };
+  el.addEventListener(
+    'touchstart',
+    (e) => {
+      stopFling();
+      clearTimeout(t?.timer);
+      if (e.touches.length === 2) {
+        t = { pinch: { spread: spread(e), from: s.term.options.fontSize, size: null } };
+        return;
+      }
+      if (e.touches.length !== 1) return void (t = null);
+      const p = e.touches[0];
+      t = { x0: p.clientX, y0: p.clientY, y: p.clientY, acc: 0, scrolling: false, sideways: false, select: null, samples: [{ y: p.clientY, at: e.timeStamp }] };
+      const here = t;
+      here.timer = setTimeout(() => {
+        if (t !== here || here.scrolling || here.sideways) return;
+        here.select = selectWordAt(s, here.x0, here.y0);
+        if (here.select) navigator.vibrate?.(12);
+      }, LONG_PRESS_MS);
+    },
+    { passive: true, capture: true },
+  );
+  el.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!t) return;
+      if (t.pinch) {
+        if (e.touches.length !== 2) return;
+        stop(e);
+        const size = pinchTerminalFont(t.pinch.from, spread(e) / (t.pinch.spread || 1));
+        if (size !== s.term.options.fontSize) {
+          s.term.options.fontSize = size;
+          t.pinch.size = size;
+          fitSoon(s);
+        }
+        return;
+      }
+      if (e.touches.length !== 1 || t.sideways) return;
+      const p = e.touches[0];
+      if (t.select) {
+        stop(e);
+        const cell = cellAt(s, p.clientX, p.clientY);
+        if (cell) {
+          const r = selectionBetween(t.select, cell, s.term.cols);
+          s.term.select(r.col, r.row, r.length);
+        }
+        return;
+      }
+      if (!t.scrolling) {
+        const dx = p.clientX - t.x0;
+        const dy = p.clientY - t.y0;
+        if (Math.abs(dx) < MOVE_SLOP && Math.abs(dy) < MOVE_SLOP) return;
+        clearTimeout(t.timer);
+        // Sideways: not a scroll (the page's own, or nothing).
+        if (Math.abs(dx) > Math.abs(dy)) return void (t.sideways = true);
+        t.scrolling = true;
+      }
+      stop(e);
+      const dy = p.clientY - t.y;
+      t.y = p.clientY;
+      t.samples.push({ y: p.clientY, at: e.timeStamp });
+      if (t.samples.length > 12) t.samples.shift();
+      move(-dy, { x: p.clientX, y: p.clientY });
+    },
+    { passive: false, capture: true },
+  );
+  const end = (e) => {
+    if (!t) return;
+    clearTimeout(t.timer);
+    const was = t;
+    if (was.pinch) {
+      if (e.touches.length > 0) return;
+      t = null;
+      if (was.pinch.size) setTerminalFontSize(was.pinch.size);
+      return;
+    }
+    t = null;
+    if (was.select) {
+      // The selection stays; the tap that would follow must not clear it.
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    if (!was.scrolling) return;
+    stop(e);
+    // A fling: the scrollback goes on a while, slowing (not for programs on the whole screen).
+    let v = -flingVelocity(was.samples);
+    if (s.term.buffer.active.type !== 'normal' || terminalTakesMouse(s) || !v) return;
+    let last = performance.now();
+    let acc = was.acc;
+    const frame = (now) => {
+      const dt = Math.min(48, now - last);
+      last = now;
+      v = flingStep(v, dt);
+      if (!v || atEdge(s, Math.sign(v))) return void (fling = 0);
+      const r = takeLines(acc, v * dt, cellBox(s)?.h);
+      acc = r.acc;
+      scrollTerminal(s, r.lines);
+      fling = requestAnimationFrame(frame);
+    };
+    fling = requestAnimationFrame(frame);
+  };
+  el.addEventListener('touchend', end, { passive: false, capture: true });
+  el.addEventListener('touchcancel', () => {
+    clearTimeout(t?.timer);
+    if (t?.pinch?.size) setTerminalFontSize(t.pinch.size);
+    t = null;
+  }, { capture: true });
+}
+
+// ---- Text size (0.60): its own (setting terminalFontSize), for every terminal ----
+/** The terminals' text size now. */
+export const terminalFontSize = () => clampTerminalFont(getSettings().terminalFontSize ?? undefined);
+/** Every terminal at the size Settings says (after a change elsewhere: Settings, another window). */
+export function applyTerminalFont() {
+  const size = terminalFontSize();
+  for (const s of sessions) {
+    if (s.term.options.fontSize === size) continue;
+    s.term.options.fontSize = size;
+    if (s.el && !s.el.hidden) fitSoon(s);
+  }
+}
+/** Sets the terminals' text size (kept), fitting each again. */
+export function setTerminalFontSize(size) {
+  const next = clampTerminalFont(size);
+  if (getSettings().terminalFontSize !== next) saveSettings({ terminalFontSize: next });
+  applyTerminalFont();
+  changed();
+  return next;
+}
+/** One step larger (1) or smaller (-1), or the usual size (0); returns the size. */
+export const terminalTextSize = (step) => setTerminalFontSize(stepTerminalFont(terminalFontSize(), step));
+
+// ---- The keys row (0.60, ui/terminalKeys.js): keys a phone's keyboard lacks ----
+/** The terminal a page element is in (its screen), or null. */
+export function terminalOfElement(el) {
+  const key = el?.closest?.('.terminal-screen')?.dataset.key;
+  return key ? byKey(key) : null;
+}
+/** Sends a key ('ArrowUp', 'Escape', 'PageDown', a character…) with modifiers, as the keyboard would. */
+export function sendTerminalKey(s, key, mods = {}) {
+  if (!s || s.exited) return;
+  const seq = keySequence(key, { ...mods, appCursor: s.term.modes.applicationCursorKeysMode });
+  if (seq) s.term.input(seq, true);
+}
+/** Ctrl and/or Alt for the next character typed on the keyboard (`done` when it was used); null lets go. */
+export function armTerminal(s, mods, done = null) {
+  if (!s) return;
+  s.armed = mods && (mods.ctrl || mods.alt) ? { ctrl: Boolean(mods.ctrl), alt: Boolean(mods.alt), done } : null;
+}
+/** Types a text as a paste would (several lines too), then Enter when asked. */
+export function typeTerminalText(s, text, { enter = false } = {}) {
+  if (!s || s.exited) return;
+  if (text) s.term.paste(text);
+  if (enter) s.term.input('\r', true);
 }
 
 /** A terminal in use (shown; while split, in place of the one in use before when it was not showing). */
@@ -778,6 +1031,29 @@ export function moveTerminalTo(s, host, index = null) {
 }
 
 /** The login a terminal brought back offers to run again, or none (dismissed, run). */
+/** What the phone's shell said when ssh was typed (missingSsh: { line, login }), for the bar that offers Tinta's SSH. */
+function noteMissingSsh(s) {
+  const b = s.term.buffer.active;
+  const end = b.baseY + b.cursorY;
+  // Lines as typed and printed: rows the screen wrapped joined (a phone's narrow terminal wraps both).
+  const rows = [];
+  for (let y = Math.max(0, end - 16); y <= end; y++) {
+    const line = b.getLine(y);
+    if (!line) continue;
+    const text = line.translateToString(!b.getLine(y + 1)?.isWrapped);
+    if (line.isWrapped && rows.length) rows[rows.length - 1] += text;
+    else rows.push(text);
+  }
+  const said = missingSsh(rows);
+  if (said) setTerminalSshHint(s, said);
+}
+/** The bar that offers Tinta's own SSH for an ssh the shell does not have (null: gone). */
+export function setTerminalSshHint(s, hint) {
+  if (!s) return;
+  s.sshHint = hint ?? null;
+  changed();
+}
+
 export function setTerminalOffer(s, offer) {
   if (!s) return;
   s.offer = offer ?? null;

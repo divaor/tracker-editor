@@ -85,7 +85,8 @@ What the app adds:
 - **Folders** (the sidebar's **Folders**): folders on the phone and its memory card, as on a computer (see [Folders](#folders-a-file-explorer)). **Open a folder…** asks the first time for **All files access** (Android's permission for file managers: allow it for Tinta, then come back and tap it again; the editor only opens the folders you pick). Then choose **Phone storage**, **Documents**, **Download**, the memory card, or **Another folder…**. **Tap** a folder or a file to open it; a **long press** gives its menu, where **Select** lets you tap others to pick them too (**Done** when finished). **Delete** is for good here: Android has no Trash for these files.
 - **Compare two folders** and **two panes** (a folder's long-press menu): on the phone, on a server or one of each, laid out for a phone, and **Sideways** turns the app to landscape for them (see [Comparisons on a phone](#comparisons-on-a-phone)).
 - **Servers**: SFTP, FTP and FTPS, their terminals, find in a folder, transfers and mirrors, as on a computer (see 11). Saved passwords are encrypted with a key kept in the phone's secure hardware.
-- **A terminal on the phone**: the status bar's **Terminal** opens Android's own shell in the open file's folder, with its basic commands (`ls`, `cat`, `grep`, `cp`, `mv`…). With an SSH server set up, **+** in the panel opens a terminal there.
+- **A terminal on the phone**: the status bar's **Terminal** opens Android's own shell in the open file's folder, with its basic commands (`ls`, `cat`, `grep`, `cp`, `mv`…). See [Terminals on a phone](#terminals-on-a-phone-touch-screens) for the keys row, scrolling and text size.
+- **SSH on the phone**: Android has no `ssh` command, but Tinta connects over SSH itself. In a terminal, **+** → **Connect to a new server…** (or one of your servers), or the keys row's **⋯** → **Server…**: fill in the address, your user name and a password or a key file, and the server's terminal opens (its files show in Folders too, over SFTP). Typing `ssh user@host` in the phone's shell says it has no ssh, and offers **Connect** to that server.
 - **Git on SSH servers**: a folder there in a Git repository gets its branch in Folders, the **Git panel** (stage, commit, branches, stash, pull and push), blame and the bar of changed lines, with the server's own `git` (see [Git on a server](#git-on-a-server)). The phone has no Git of its own, so folders on the phone get none.
 - **A model on your computer** (Ollama, LM Studio) answers the phone over your network, without CORS settings: see [Option A](#option-a-a-model-on-this-computer-ollama-lm-studio).
 - **Back** closes what is open (a dialog, a panel, the sidebar), then leaves the app.
@@ -939,6 +940,18 @@ Each terminal is a tab in the panel. With a few open (a server, this computer, a
   - Drag a side's name onto the other side to swap them, or onto the tabs to show that one alone. **Show only this one** (⛶ on a side's name), the panel's **One terminal again** button and the command do the same.
   - Closing a terminal on a side puts the next one there; with no other left, the panel shows one again.
 - Phones and narrow windows show one terminal at a time.
+
+### Terminals on a phone (touch screens)
+
+Terminals in the Android app and on touch screens work like a terminal app made for a phone:
+
+- **Scroll with a finger**: drag up or down to go through the output. A quick flick keeps scrolling and slows down. In a program that uses the whole screen (`less`, `man`, `vim`), the finger sends the arrows; in one that uses the mouse (`htop`, tmux), the wheel.
+- **Text size**: spread or pinch two fingers on the terminal. It also has its own **Aa** in a Terminals tab's status bar, **Ctrl+=** / **Ctrl+-** / **Ctrl+0** in a terminal on a computer, and **Settings → Editor → Terminal text size**. It is the terminals' size, apart from the editor's.
+- **Select and copy**: press and hold on a word to select it, and keep the finger down to select more. The keys row then shows **Copy**, **Paste**, **Select all**, **Save as a command** and **Done**.
+- **The keys row** takes the status bar's place while a terminal is in use (a Terminals tab, or a terminal with the keyboard): **Esc**, **Tab**, **Ctrl** and **Alt** (tap one, then a key or a letter on the keyboard: **Ctrl**, then **c** stops a program), the arrows (hold one to repeat it), **^C**, **Home**, **End**, **PgUp**, **PgDn**, **^D** and **^Z**. The left button switches to symbols a phone's keyboard hides (`` | / \ - _ ~ ` $ & * > < ; : `` and more). **⋯** has **Paste**, **Copy**, **Select all**, **Commands**, **Clear**, **F1–F12**, **A−** / **A+**, **Keyboard** (shows or hides it) and **Server…**.
+- **Saved commands**: **⋯** → **Commands** types a command you saved, with **Enter** after it if you ticked that. **Save a command…** there (or **Saved terminal commands…** in the command palette, or Settings → Editor) keeps a name, the command (several lines too) and whether Enter goes after it. They are kept on this device.
+- **One terminal at a time**: on a phone, the terminal panel does not show under a Terminals tab. Use the tab's own **+** for another terminal.
+- Turn the keys row off in **Settings → Editor → Keys row for terminals on touch screens**.
 
 ### Bringing terminals back: hidden, closed, after a restart (desktop and the Android app)
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CONPTY_BUILD, keepsFirstSize, looksLaidOutElsewhere, loginCommand, loginLabel, programName, serverDraftOf, shellWords } from '../app/js/sshCommand.js';
+import { CONPTY_BUILD, keepsFirstSize, looksLaidOutElsewhere, loginCommand, missingSsh, loginLabel, programName, serverDraftOf, shellWords } from '../app/js/sshCommand.js';
 
 test('a command line in words, as each shell splits it; more than one plain command is none', () => {
   assert.deepEqual(shellWords('ssh  ana@192.0.2.181'), ['ssh', 'ana@192.0.2.181']);
@@ -121,4 +121,20 @@ test('looksLaidOutElsewhere: the line printed again at each key, or rows run tog
   assert.equal(looksLaidOutElsewhere([row], { cols: 100 }), null);
   assert.equal(looksLaidOutElsewhere([row]), null, 'width not known');
   assert.equal(looksLaidOutElsewhere(['echo PS C:\\> done']), null);
+});
+
+test('missingSsh: the phone’s shell has no ssh; the line typed and the server it named', () => {
+  const rows = [':/storage/emulated/0/Download $ ssh -p 2222 ana@192.0.2.10', '/system/bin/sh: ssh: inaccessible or not found', ':/storage/emulated/0/Download $'];
+  const got = missingSsh(rows);
+  assert.equal(got.line, 'ssh -p 2222 ana@192.0.2.10');
+  assert.equal(got.login.user, 'ana');
+  assert.equal(got.login.host, '192.0.2.10');
+  assert.equal(got.login.port, 2222);
+  // bash and others word it otherwise; a bare ssh names no server.
+  assert.equal(missingSsh(['user@box:~$ ssh web-1', 'bash: ssh: command not found']).login.host, 'web-1');
+  assert.deepEqual(missingSsh(['$ ssh', 'sh: ssh: not found']), { line: 'ssh', login: null });
+  // Not that error, or not ssh: nothing.
+  assert.equal(missingSsh(['$ ssh web-1', 'ssh: connect to host web-1 port 22: Connection refused']), null);
+  assert.equal(missingSsh(['$ scp a b', 'sh: scp: not found']), null);
+  assert.deepEqual(missingSsh(['sh: ssh: not found']), { line: '', login: null });
 });
