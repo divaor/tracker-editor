@@ -84,6 +84,12 @@ jobs:
             tail -n 30 test-output.txt
           fi
           exit $code
+      # Shortcuts still naming Tracker Editor.exe point at Tinta.exe again (electron/shortcutRepair.cjs),
+      # with Electron's own Windows shortcut calls.
+      - name: Old shortcuts repaired
+        if: runner.os == 'Windows'
+        shell: bash
+        run: npx electron scripts/windows-shortcuts-check.cjs
       # The diagram editor (draw.io, about 40 MB, never committed): the pinned tag fetched by
       # scripts/drawio.mjs into app/vendor/drawio/, which the installers carry; kept between runs.
       - uses: actions/cache@v5

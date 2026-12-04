@@ -22,6 +22,7 @@ const clips = require('./clipHistory.cjs');
 const archives = require('./archives.cjs');
 const { eolFiles, eolScan, eolConvert, eolUndo } = require('./eolConvert.cjs');
 const shellIntegration = require('./shellIntegration.cjs');
+const shortcutRepair = require('./shortcutRepair.cjs');
 const cliCommand = require('./cliCommand.cjs');
 const tintaEdit = require('./tintaEdit.cjs');
 
@@ -40,7 +41,10 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 if (!app.requestSingleInstanceLock()) app.quit();
-if (process.platform === 'win32') app.setAppUserModelId('com.divaor.tracker-editor');
+// Windows groups the app's windows, its shortcuts and its taskbar pin by this id (electron-builder
+// gives the shortcuts it makes the appId).
+const APP_USER_MODEL_ID = 'com.divaor.tracker-editor';
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
 
 // tracker-editor://file/<id> and tracker-editor://repo/<path> (from the tracker).
 if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient(LINK_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
@@ -3336,6 +3340,27 @@ async function applyShellIntegration() {
   }
 }
 
+// Windows: shortcuts and a taskbar pin still naming the program's old file (Tracker Editor.exe until
+// 0.53) point at this one again (shortcutRepair.cjs): a pin naming a file that is gone shows a blank
+// icon, and Tinta's window shows under it. The installed app only (the portable exe's file is a
+// temporary copy).
+function repairOldShortcuts() {
+  if (process.platform !== 'win32' || !app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE) return;
+  try {
+    const repaired = shortcutRepair.repairShortcuts({
+      shell,
+      fs,
+      exe: process.execPath,
+      appId: APP_USER_MODEL_ID,
+      formerExes: shellIntegration.FORMER_EXES,
+      folders: shortcutRepair.shortcutFolders(process.env, { desktop: app.getPath('desktop') }),
+    });
+    if (repaired.length) console.log(`Shortcuts pointed at ${process.execPath}: ${repaired.join(', ')}`);
+  } catch (err) {
+    console.error('Repairing shortcuts:', err);
+  }
+}
+
 // ---- The tinta command: `tinta file` in any terminal (cliCommand.cjs) ------------------
 // Its scripts are in <userData>/bin and name this copy of Tinta; Settings → Desktop installs and
 // removes it (cli:*). Not on the phone (its Node.js has no real `process.versions.electron`).
@@ -4246,6 +4271,7 @@ app.whenReady().then(() => {
   if (!mainWindow) createWindow();
   applyShellIntegration();
   applyCliCommand();
+  setTimeout(repairOldShortcuts, 3000);
   app.on('activate', showWindow);
 });
 

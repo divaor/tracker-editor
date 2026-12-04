@@ -154,4 +154,4 @@ function launchedPaths(argv, { cwd = process.cwd(), skip = 1, scheme = 'tracker-
   return out;
 }
 
-module.exports = { regFile, importReg, launchedPaths, lineSuffix, TEXT_EXTS, PROG_ID, VERB };
+module.exports = { regFile, importReg, launchedPaths, lineSuffix, TEXT_EXTS, PROG_ID, VERB, FORMER_EXES };
