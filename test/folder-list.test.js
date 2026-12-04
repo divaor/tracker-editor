@@ -3,7 +3,7 @@
 // are tested as strings here (the main process uses its own path module for them).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fullCrumbs, openPlacement, placeKey, topOf, upOf, wideOf } from '../app/js/folders.js';
+import { fullCrumbs, openPlacement, placeKey, sectionStart, shownSectionOf, topOf, upOf, wideOf } from '../app/js/folders.js';
 import { driveColors, driveOf, fitsFilter, folderListModel, nestFolders, openableRows } from '../app/js/folderList.js';
 import { FOLDER_COLORS } from '../app/js/tabGroups.js';
 
@@ -96,6 +96,24 @@ test('openPlacement: in place on the same drive, beside elsewhere, focus when sh
   assert.equal(openPlacement('/media/ana/usb/x', ['/srv/site'], '/srv/site'), 'beside', 'a mounted volume');
   assert.equal(openPlacement('C:\\x', [], ''), 'replace', 'nothing shown');
   assert.equal(openPlacement('C:\\x', ['F:\\a', 'C:\\y'], ''), 'beside', 'without a current one: the first shown');
+});
+
+test('a folder opened from the list (0.60.1): the folder shown it is, and where the keys start in it', () => {
+  const shown = ['C:\\a', 'F:\\Work_AI', 'remote://s1/var/www'];
+  assert.equal(shownSectionOf(shown, 'f:\\work_ai\\'), 'F:\\Work_AI', 'case and separators aside');
+  assert.equal(shownSectionOf(shown, 'F:\\Work_AI\\src\\lib'), 'F:\\Work_AI', 'inside one shown: that one');
+  assert.equal(shownSectionOf(shown, 'remote://s1/var/www/site'), 'remote://s1/var/www');
+  assert.equal(shownSectionOf(shown, 'E:\\x'), null, 'not shown (yet)');
+  assert.equal(shownSectionOf(shown, ''), null);
+  assert.equal(shownSectionOf([], 'C:\\a'), null);
+  // The rows of three folders shown, in order: the keys start at the first row of the one worked in.
+  const order = ['C:\\a\\one.txt', 'C:\\a\\two', 'F:\\Work_AI\\app', 'F:\\Work_AI\\app\\x.js', 'remote://s1/var/www/index.html'];
+  assert.equal(sectionStart(order, 'F:\\Work_AI'), 2);
+  assert.equal(sectionStart(order, 'remote://s1/var/www'), 4);
+  assert.equal(sectionStart(order, 'C:\\a'), 0);
+  assert.equal(sectionStart(order, 'E:\\empty'), 0, 'nothing in it: the first row');
+  assert.equal(sectionStart(order, ''), 0);
+  assert.equal(sectionStart([], 'C:\\a'), -1);
 });
 
 test('drives: the group each folder goes under', () => {

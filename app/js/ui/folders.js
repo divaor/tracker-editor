@@ -1,6 +1,6 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { canDragOut, draggedPaths, draggedTab, dropped, isOwnDrop, onDragOutEnd, startDragOut } from '../dragOut.js';
-import { baseName, folderLabel, FOLDER_SORTS, fullCrumbs, isImageName, isLockedName, isWithin, modeString, moveSectionTo, nameMatcher, openPlacement, opensHere, opensInEditor, peekKind, pushRecent, quotePath, rangeOf, renameRange, replaceSection, rootOf, samePath, selectionSummary, sortsUp, toggleFavorite, topmost, treeRows, upOf, withCurrent } from '../folders.js';
+import { baseName, folderLabel, FOLDER_SORTS, fullCrumbs, isImageName, isLockedName, isWithin, modeString, moveSectionTo, nameMatcher, openPlacement, opensHere, opensInEditor, peekKind, pushRecent, quotePath, rangeOf, renameRange, replaceSection, rootOf, samePath, sectionStart, selectionSummary, shownSectionOf, sortsUp, toggleFavorite, topmost, treeRows, upOf, withCurrent } from '../folders.js';
 import { formatBytes, timeAgo } from '../format.js';
 import { getSettings, isLocal, saveSettings } from '../settings.js';
 import { diskKey } from '../store.js';
@@ -245,6 +245,17 @@ export function revealInFolders(path) {
   window.dispatchEvent(new CustomEvent('folders:reveal'));
 }
 
+// A folder just opened (0.60.1), taken by the view when it shows or at once: its header is brought
+// to the top of the list, so its files are in view however many folders are shown above it.
+let pendingInView = null;
+const IN_VIEW_MS = 15000; // a folder still not shown (or read) by then is left alone
+/** Brings the folder shown at `path` (or holding it) to the top of Folders' list; `focus`: the list takes the keys. */
+export function showSectionInView(path, { focus = false } = {}) {
+  if (!path) return;
+  pendingInView = { path, focus, at: Date.now() };
+  window.dispatchEvent(new CustomEvent('folders:in-view'));
+}
+
 /**
  * The folders view of the sidebar (desktop): folders picked in the system
  * dialog, browsed and changed like a file explorer. Text files open as tabs on
@@ -277,6 +288,8 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   const list = useRef(null);
   const typed = useRef({ text: '', at: 0 });
   const pendingSelect = useRef(null); // a path to select once the folder is read (the one you came up from)
+  const inView = useRef(null); // a folder just opened: { path, focus, at } until it is shown and read (showSectionInView)
+  const [, setInViewAsked] = useState(0);
   // The list of folders, servers and comparisons (FolderMenu) under its button, and the path's crumbs.
   const [listAt, setListAt] = useState(null);
   const listButton = useRef(null);
@@ -508,6 +521,47 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   useLayoutEffect(() => {
     if (cursor) list.current?.querySelector(`[data-path="${CSS.escape(cursor)}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
+  // A folder just opened (from the list of places, a favorite, Recent, elsewhere in the app): its
+  // header at the top of the list as soon as it shows, again once it is read (the rows above may
+  // have changed), unless the person scrolls, clicks or types in the list meanwhile.
+  const bringIntoView = (path, opts) => {
+    inView.current = path ? { path, focus: false, ...opts, at: Date.now() } : null;
+    setInViewAsked((n) => n + 1);
+  };
+  useEffect(() => {
+    const take = () => {
+      if (!pendingInView) return;
+      // The same folder asked for here first (opened beside through the app): the keys still come here.
+      const before = inView.current;
+      inView.current = { ...pendingInView, focus: pendingInView.focus || Boolean(before?.focus && samePath(before.path, pendingInView.path)) };
+      pendingInView = null;
+      setInViewAsked((n) => n + 1);
+    };
+    take();
+    window.addEventListener('folders:in-view', take);
+    return () => window.removeEventListener('folders:in-view', take);
+  }, []);
+  useLayoutEffect(() => {
+    const want = inView.current;
+    const el = list.current;
+    if (!want || !el) return;
+    if (Date.now() - want.at > IN_VIEW_MS) return void (inView.current = null);
+    const s = shownSectionOf(live, want.path);
+    if (!s || collapsed.has(s)) return;
+    if (multi) {
+      const sec = el.querySelector(`.root-head[data-section="${CSS.escape(s)}"]`)?.parentElement;
+      const first = el.querySelector('.root-section');
+      if (!sec || !first) return;
+      // This one where the first folder sits when the list is at its top (their distance does not change with the scroll).
+      el.scrollTop = sec.getBoundingClientRect().top - first.getBoundingClientRect().top;
+    } else el.scrollTop = 0;
+    if (want.focus && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    want.focus = false;
+    if (listings.get(s)) inView.current = null;
+  });
+  const leaveScrollToThem = () => {
+    if (inView.current) inView.current = null;
+  };
   // The whole path can be long: its end (where you are) stays in view.
   useLayoutEffect(() => {
     crumbsToEnd(crumbsNav.current);
@@ -616,10 +670,11 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   const openPlaced = (target, how = 'auto') => {
     const place = how === 'auto' ? openPlacement(target, sections, dir) : how;
     const shownAs = sections.find((s) => samePath(s, target));
+    // Wherever it goes, it comes into view at the top of the list, ready to work in.
+    bringIntoView(shownAs ?? target, { focus: true });
     if (place === 'focus' || (shownAs && how !== 'beside')) {
       if (collapsed.has(shownAs)) toggleCollapsed(shownAs);
       focusSection(shownAs);
-      requestAnimationFrame(() => list.current?.querySelector(`[data-section="${CSS.escape(shownAs)}"]`)?.scrollIntoView({ block: 'nearest' }));
       return;
     }
     if (place === 'beside') {
@@ -1217,9 +1272,12 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
 
   const onKeyDown = (ev) => {
     if (ev.target.matches('input')) return;
+    leaveScrollToThem();
     const mod = ev.ctrlKey || ev.metaKey;
     const key = ev.key;
     const at = order.indexOf(cursor);
+    // Nothing picked yet: the keys start in the folder worked in (one just opened, below the others).
+    const start = sectionStart(order, multi ? dir : '');
     const moveCursor = (to) => {
       const next = order[Math.max(0, Math.min(order.length - 1, to))];
       if (!next) return;
@@ -1241,8 +1299,8 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       else if (depthOf.get(e.path) > 0) select([dirOf(e.path)]);
       return;
     }
-    if (key === 'ArrowDown') return handled(), moveCursor(at === -1 ? 0 : at + 1);
-    if (key === 'ArrowUp' && !ev.altKey) return handled(), moveCursor(at === -1 ? 0 : at - 1);
+    if (key === 'ArrowDown') return handled(), moveCursor(at === -1 ? start : at + 1);
+    if (key === 'ArrowUp' && !ev.altKey) return handled(), moveCursor(at === -1 ? start : at - 1);
     if (key === 'Home') return handled(), moveCursor(0);
     if (key === 'End') return handled(), moveCursor(order.length - 1);
     if (key === 'PageDown') return handled(), moveCursor(at + 10);
@@ -1829,7 +1887,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
         <${Icon} name="search" size=${15} />
         <input value=${filter} onInput=${(e) => setFilter(e.currentTarget.value)} placeholder=${multi ? `Filter the ${live.length} folders` : `Filter ${dir === root ? rootName(root) : baseName(dir)}`} aria-label=${multi ? 'Filter the folders shown' : 'Filter this folder'}
           onKeyDown=${(e) => {
-            if (e.key === 'ArrowDown') e.preventDefault(), list.current?.focus(), order[0] && select([order[0]]);
+            if (e.key === 'ArrowDown') e.preventDefault(), list.current?.focus(), order.length && select([order[sectionStart(order, multi ? dir : '')]]);
             else if (e.key === 'Escape' && filter) e.preventDefault(), e.stopPropagation(), setFilter('');
           }} />
         <${ClearButton} value=${filter} onClear=${() => setFilter('')} label="Clear the filter" />
@@ -1841,6 +1899,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     <div class="file-list folder-list ${details ? 'details' : ''} ${dropTarget === dir ? 'drop-target' : ''}" role="listbox" aria-multiselectable="true" tabindex="0" ref=${list}
       aria-label=${multi ? `Files in ${live.map(placeName).join(', ')}` : `Files in ${dir === root ? rootName(root) : baseName(dir)}`} aria-activedescendant=${cursor && order.includes(cursor) ? `row-${order.indexOf(cursor)}` : undefined}
       onKeyDown=${onKeyDown}
+      onWheel=${leaveScrollToThem} onPointerDown=${leaveScrollToThem} onTouchStart=${leaveScrollToThem}
       onFocus=${claimSelection}
       onClick=${() => setSelected(new Set())}
       onContextMenu=${(ev) => {

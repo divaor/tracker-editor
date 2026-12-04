@@ -97,7 +97,7 @@ import { CompareFolderDialog } from './ui/compareFolderPick.js';
 import { SaveCompareDialog, SavedComparesDialog } from './ui/savedCompares.js';
 import { canSave, sameSides } from './compares.js';
 import { ComparePicker } from './ui/comparePicker.js';
-import { binName, revealInFolders, runInFolders } from './ui/folders.js';
+import { binName, revealInFolders, runInFolders, showSectionInView } from './ui/folders.js';
 import { ConvertEolDialog, EncodingSaveDialog, MixedSaveDialog } from './ui/lineEndings.js';
 import { HistoryPanel } from './ui/history.js';
 import { TrashDialog } from './ui/trash.js';
@@ -1171,6 +1171,7 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
         delete patch.already;
         saveSettings({ sidebarMode: 'folders', ...patch });
         setSidebar(true);
+        showSectionInView(path);
       },
       /**
        * The folder of a file open on disk or a server in the folders view, beside the others
@@ -1197,6 +1198,7 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
         const { already, ...patch } = besideSettings(getSettings(), dir);
         saveSettings({ sidebarMode: 'folders', ...patch });
         setSidebar(true);
+        showSectionInView(dir);
         revealInFolders(path);
       },
       /**
@@ -1264,6 +1266,7 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
           const at = shown.find((p) => samePath(p, path)) ?? path;
           saveSettings({ sidebarMode: 'folders', folder: at, folderCollapsed: (s.folderCollapsed ?? []).filter((p) => p !== at) });
           setSidebar(true);
+          showSectionInView(at);
           return place;
         }
         actions.showInFolders(path, { beside: place === 'beside' });

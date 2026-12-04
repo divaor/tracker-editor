@@ -260,6 +260,26 @@ export function openPlacement(target, sections = [], current = '') {
 }
 
 /**
+ * The folder shown that `path` opened as (0.60.1): that one, else the one holding it (a folder
+ * opened inside one shown shows in it), else null (not shown yet).
+ */
+export function shownSectionOf(sections = [], path = '') {
+  const shown = (sections ?? []).filter(Boolean);
+  if (!path) return null;
+  return shown.find((s) => samePath(s, path)) ?? rootOf(path, shown);
+}
+
+/**
+ * Where the keys start in a folder shown (0.60.1): the first row of `order` (the rows of every
+ * folder shown, in order) inside `section`, else the first row (-1 when there are none).
+ */
+export function sectionStart(order = [], section = '') {
+  if (!order.length) return -1;
+  const at = section ? order.findIndex((p) => isWithin(p, section) && !samePath(p, section)) : -1;
+  return at === -1 ? 0 : at;
+}
+
+/**
  * Whether a name passes the filter: it has the text in it (any case), or with * or ?
  * it fits the pattern ("*.yml", "test?.js"). An empty filter lets everything through.
  */
