@@ -37,7 +37,15 @@ function check() {
   const before = shell.readShortcutLink(pin);
   const repaired = repairShortcuts({ shell, fs, exe, appId: APP_ID, formerExes: FORMER_EXES, folders: [pins] });
   const after = shell.readShortcutLink(pin);
-  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  // Windows gives one folder as a short name (RUNNER~1) or a long one: compared as real paths.
+  const real = (p) => {
+    try {
+      return fs.realpathSync.native(p).toLowerCase();
+    } catch {
+      return path.resolve(p).toLowerCase();
+    }
+  };
+  const same = (a, b) => real(a) === real(b);
   const problems = [];
   if (repaired.length !== 1 || !same(repaired[0], pin)) problems.push(`repaired ${JSON.stringify(repaired)}`);
   if (!same(after.target, exe)) problems.push(`target ${after.target}`);
