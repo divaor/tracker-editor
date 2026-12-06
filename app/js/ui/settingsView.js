@@ -254,7 +254,7 @@ function EditorCard({ settings, actions }) {
           options=${[{ id: 'line', label: 'On the cursor’s line' }, { id: 'off', label: 'Off' }]} />
         <small>Who changed the line and when, at its end while the cursor rests (files on this computer in a Git repository): hover it for the commit. The whole file’s: <strong>Blame the whole file</strong> in the command palette or the commit’s card.</small>
       </div>`}
-      <${Check} checked=${settings.fileIcons !== false} label="File type icons" hint="In My files and Folders, an icon in the color of each kind of file (JSON, Python, pictures…)"
+      <${Check} checked=${settings.fileIcons !== false} label="File type icons" hint="In tabs, My files and Folders, an icon in the color of each kind of file (JSON, Python, pictures…)"
         onChange=${(v) => saveSettings({ fileIcons: v })} />
       <${Check} checked=${settings.wordWrap} label="Word wrap" hint="Alt+Z" onChange=${(v) => saveSettings({ wordWrap: v })} />
       <${Check} checked=${settings.lineNumbers} label="Line numbers and folding" hint="A tap or click on a line number selects the line and offers Copy, Cut, Paste and Select all"

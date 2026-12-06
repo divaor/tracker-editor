@@ -4061,6 +4061,12 @@ button.where-chip:hover {
   color: var(--kc, var(--text-3));
 }
 
+/* The file's type before its name (fileTypes.js), as in Folders and My files. */
+.tab .tab-type {
+  display: inline-flex;
+  align-items: center;
+}
+
 .tab.offline .tab-name {
   opacity: 0.6;
 }

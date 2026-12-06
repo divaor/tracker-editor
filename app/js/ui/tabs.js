@@ -28,6 +28,9 @@ import { clampFont, DEFAULT_FONT, MAX_FONT, MIN_FONT } from '../textSize.js';
 import { compareName, compareTitle } from '../compares.js';
 import { COMMAND_LIST } from '../commands.js';
 import { shownKeys } from '../keys.js';
+import { canScrollTowards, edgeScrollSpeed } from '../tabStrip.js';
+import { fileTypeOf } from '../fileTypes.js';
+import { FileIcon } from './fileIcon.js';
 import { projectStatus } from '../project.js';
 import { isLockedName, isLockedText } from '../locked.js';
 import { EOL_NAMES, eolStatus, fileEolOf } from '../lineEndings.js';
@@ -50,7 +53,7 @@ function tabInfo(key) {
     // In local mode there is nothing to wait for: no dot.
     // A lock on encrypted notes and on notes locked with a password (locked.js).
     const locked = f && store.isLocked(f.id);
-    return f && { kind, name: f.name, project: f.project, encrypted: f.encrypted || locked, snippet: f.snippet, unsynced: !isLocal() && (f.dirty || f.pending), dotTitle: 'Not synced yet', title: `${isLocal() ? 'My files' : 'My files (synced)'}: ${[f.project, f.name].filter(Boolean).join(' / ')}${locked ? ' · locked with a password' : f.encrypted ? ' · encrypted' : ''}` };
+    return f && { kind, name: f.name, language: f.language ?? '', project: f.project, encrypted: f.encrypted || locked, snippet: f.snippet, unsynced: !isLocal() && (f.dirty || f.pending), dotTitle: 'Not synced yet', title: `${isLocal() ? 'My files' : 'My files (synced)'}: ${[f.project, f.name].filter(Boolean).join(' / ')}${locked ? ' · locked with a password' : f.encrypted ? ' · encrypted' : ''}` };
   }
   if (k?.kind === 'disk') {
     const d = store.diskTab(k.path);
@@ -146,6 +149,45 @@ export function TabBar({ session, projects, settings, actions }) {
     else tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [session.active, session.open.length, session.pinned?.length]);
   useEffect(() => onDragOutEnd(() => setDragging(null)), []);
+  // A tab dragged near an end of the strip scrolls it that way (tabStrip.js), while drag events
+  // keep coming (they come about every 50 ms, even with the pointer still).
+  const edgeDrag = useRef({ speed: 0, at: 0, frame: 0 });
+  const tabDragged = (e) => Boolean(dragging || draggedTab() || [...(e.dataTransfer?.types ?? [])].includes('text/x-tab'));
+  const stopEdgeScroll = () => {
+    cancelAnimationFrame(edgeDrag.current.frame);
+    edgeDrag.current = { speed: 0, at: 0, frame: 0 };
+  };
+  useEffect(() => stopEdgeScroll, []);
+  useEffect(() => {
+    if (!dragging) stopEdgeScroll();
+  }, [dragging]);
+  const edgeScroll = (e) => {
+    const el = strip.current;
+    if (!el || !tabDragged(e)) return;
+    const d = edgeDrag.current;
+    d.speed = edgeScrollSpeed(e.clientX, el.getBoundingClientRect());
+    d.at = performance.now();
+    if (!d.speed || d.frame) return;
+    const step = () => {
+      const now = edgeDrag.current;
+      const box = strip.current;
+      if (!box || !now.speed || performance.now() - now.at > 250 || !canScrollTowards(now.speed, box)) return void (now.frame = 0);
+      box.scrollLeft += now.speed;
+      now.frame = requestAnimationFrame(step);
+    };
+    d.frame = requestAnimationFrame(step);
+  };
+  /** A tab dropped on the strip after the tabs (or on +): it goes to the end. */
+  const dropAtEnd = (e) => {
+    if (e.target.closest('.tab')) return;
+    const from = e.dataTransfer.getData('text/x-tab') || (isOwnDrop(e.dataTransfer) && draggedTab());
+    if (!from || !session.open.includes(from)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    store.move(from, session.open.length - 1);
+    dropped();
+    setDragging(null);
+  };
   // The hints at the edges follow scrolling, resizing and tabs coming and going.
   const measure = () => {
     const el = strip.current;
@@ -310,6 +352,10 @@ export function TabBar({ session, projects, settings, actions }) {
     const group = groupById.get(vs.groupOfKey(key));
     const gc = showColors ? group?.color : null;
     const groupLine = group && (vs.groups.length > 1 || isGuest) ? `\n${isGuest ? `From ${group.name}: not in this view` : group.name}` : '';
+    // A file's type before its name (as in Folders and My files; setting fileIcons): where it lives
+    // is the tab's top line. Comparisons, terminals and history keep their own icons, and a file
+    // being followed shows that.
+    const typeIcon = info.kind !== 'compare' && !info.follow && settings.fileIcons !== false;
     return html`<div key=${key} role="tab" aria-selected=${isActive} tabindex=${isActive ? 0 : -1}
         class="tab kind-${info.kind} ${isActive ? 'active' : ''} ${isSide ? 'side' : ''} ${isPinned ? 'pinned' : ''} ${info.unsynced ? 'unsynced' : ''} ${info.offline ? 'offline' : ''} ${dragging === key ? 'dragging' : ''} ${isGuest ? 'guest' : ''} ${gc ? 'grouped' : ''}"
         style=${gc ? { '--gc': gc } : undefined}
@@ -380,8 +426,10 @@ export function TabBar({ session, projects, settings, actions }) {
         onKeyDown=${(e) => (e.key === 'Enter' || e.key === ' ') && actions.activate(key)}>
       ${isPinned && html`<${Icon} name="pin" size=${12} class="tab-pin" />`}
       ${isSide && html`<span class="tab-pane-no" aria-label=${`In pane ${paneNo}`}>${paneNo}</span>`}
-      <${Icon} name=${info.follow ? 'follow' : (info.icon ?? KINDS[info.kind].icon)} size=${13} class="tab-kind" />
-      ${info.encrypted && html`<${Icon} name="lock" size=${12} class="tab-lock" />`}
+      ${typeIcon
+        ? html`<span class="tab-kind tab-type"><${FileIcon} name=${info.name} language=${info.language ?? ''} size=${14} /></span>`
+        : html`<${Icon} name=${info.follow ? 'follow' : (info.icon ?? KINDS[info.kind].icon)} size=${13} class="tab-kind" />`}
+      ${info.encrypted && !(typeIcon && fileTypeOf(info.name).id === 'locked') && html`<${Icon} name="lock" size=${12} class="tab-lock" />`}
       ${info.snippet && html`<${Icon} name="snippet" size=${12} class="tab-lock" />`}
       <span class="tab-name">${info.name}</span>
       <span class="tab-dot" title=${info.dotTitle} />
@@ -453,8 +501,11 @@ export function TabBar({ session, projects, settings, actions }) {
       ${single?.color ? html`<span class="view-dot" style=${{ '--gc': single.color }} />` : html`<${Icon} name=${vs.view ? 'eye' : 'list'} size=${14} />`}
       <span class="tab-view-label">${vs.label}</span><${Icon} name="chevronDown" size=${13} />
     </button>`}
-    <div class="tabbar-strip">${hint('left')}<div class="tabbar" role="tablist" aria-label="Open files" ref=${strip}
-      onDblClick=${(e) => e.target === e.currentTarget && actions.newFile()}>
+    <div class="tabbar-strip" onDragOver=${edgeScroll} onDrop=${stopEdgeScroll}
+      onDragLeave=${(e) => !e.currentTarget.contains(e.relatedTarget) && stopEdgeScroll()}>${hint('left')}<div class="tabbar" role="tablist" aria-label="Open files" ref=${strip}
+      onDblClick=${(e) => e.target === e.currentTarget && actions.newFile()}
+      onDragOver=${(e) => tabDragged(e) && !e.target.closest('.tab') && e.preventDefault()}
+      onDrop=${dropAtEnd}>
     ${pinned.map(tab)}
     ${groups.map((g) => {
       const collapsed = showHeaders && session.collapsed?.includes(g.id);

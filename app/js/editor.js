@@ -97,7 +97,7 @@ import {
 import { compileFilter, hiddenRuns, isBigText } from './logtools.js';
 import { currentEntry, outline, parseLinks } from './outline.js';
 import { isOwnDrop } from './dragOut.js';
-import { createSearchPanel, openReplacePanel } from './searchPanel.js';
+import { createSearchPanel, openReplacePanel, scrollToMatch } from './searchPanel.js';
 import { SYNTAX_LANGUAGES, problemsFor, treeErrors } from './problems.js';
 import { convertIndent, detectIndent } from './indent.js';
 import { changeAt, gitChangeAction, gitGutter, gitInfo, gitMarkClick, gotoChange, peekChange, peekLineOf, revertChange, setGitBase, showChange } from './gitGutter.js';
@@ -1407,7 +1407,7 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
       // The selection's other occurrences, and the name under the cursor's.
       big ? [] : highlightSelectionMatches({ highlightWordAroundCursor: true, minSelectionLength: 2 }),
       readingField,
-      search({ top: true, createPanel: createSearchPanel }),
+      search({ top: true, createPanel: createSearchPanel, scrollToMatch }),
       placeholder('Type or paste here. Everything is saved on this device as you type and synced to GitHub.'),
       keysCfg.of(editorKeymap()),
       lang.of([]),

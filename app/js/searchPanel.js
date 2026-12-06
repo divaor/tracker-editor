@@ -2,7 +2,12 @@
 // one line with the search field and its toggles (match case, whole word,
 // regular expression) inside it, the match count, previous/next, select all
 // and close; a second line for replacing, opened with the chevron or Ctrl+H.
+// Typing goes to the first match from where the search began, in the middle of
+// the screen (0.61); Enter and Shift+Enter bring a match there unless it already
+// shows near the middle (scrollToMatch).
 import {
+  EditorSelection,
+  EditorView,
   SearchQuery,
   closeSearchPanel,
   findNext,
@@ -36,6 +41,47 @@ export function countMatches(query, state, cap = COUNT_CAP) {
     if (total >= cap) return { total, index, capped: true, valid: true };
   }
   return { total, index, capped: false, valid: true };
+}
+
+/**
+ * The match typing goes to (0.61): the first one at or after `from` (where the search began), else
+ * the first one before it (around the end); null when there is none or the pattern is not valid.
+ */
+export function firstMatch(state, query, from = 0) {
+  if (!query?.valid || !query.search) return null;
+  const start = Math.max(0, Math.min(from, state.doc.length));
+  let next = query.getCursor(state, start).next();
+  if (next.done && start > 0) next = query.getCursor(state, 0, start).next();
+  return next.done ? null : { from: next.value.from, to: next.value.to };
+}
+
+/** Whether two queries look for the same thing (the replacement aside). */
+export const sameSearch = (a, b) =>
+  Boolean(a && b) && a.search === b.search && a.caseSensitive === b.caseSensitive && a.wholeWord === b.wholeWord && a.regexp === b.regexp;
+
+/** How much of the view's height counts as its middle, on each side of the centre line. */
+export const MIDDLE_BAND = 0.25;
+/**
+ * Whether a match already shows near the middle of the view (`top`/`bottom` of its line and the
+ * view's `height`, in the same pixels): then Next/Previous leave the scroll as it is.
+ */
+export function nearMiddle({ top, bottom }, { height }, band = MIDDLE_BAND) {
+  if (!(height > 0)) return false;
+  return top >= height * (0.5 - band) && bottom <= height * (0.5 + band);
+}
+
+/** search()'s `scrollToMatch`: the match in the middle of the screen, unless it is near there already. */
+export function scrollToMatch(range, view) {
+  let middle = false;
+  try {
+    const block = view.lineBlockAt(range.head);
+    const box = view.scrollDOM.getBoundingClientRect();
+    const top = view.documentTop + block.top - box.top;
+    middle = nearMiddle({ top, bottom: top + block.height }, { height: view.scrollDOM.clientHeight });
+  } catch {
+    middle = false;
+  }
+  return EditorView.scrollIntoView(range, { y: middle ? 'nearest' : 'center' });
 }
 
 /** The count's text: "3 of 12", "12 matches", "No results", "Invalid pattern". */
@@ -79,6 +125,10 @@ class SearchPanel {
     this.query = getSearchQuery(view.state);
     this.counted = null;
     this.timer = 0;
+    // Where typing looks from: the selection's start when the bar opened, then wherever the
+    // selection goes by other means (a click, Enter); the matches typing selects leave it.
+    this.origin = view.state.selection.main.from;
+    this.typing = false;
     panels.set(view, this);
     const field = (name, label, extra = {}) =>
       el('input', { class: 'sp-input', name, placeholder: label, 'aria-label': label, autocomplete: 'off', spellcheck: 'false', form: '', ...extra, oninput: () => this.commit() });
@@ -181,8 +231,19 @@ class SearchPanel {
       regexp: this.pressed('re'),
     });
     if (!query.eq(this.query)) {
+      // A new search (not only a new replacement): its first match from where the search began is
+      // selected and put in the middle of the screen, as it is typed.
+      const found = sameSearch(query, this.query) ? null : firstMatch(this.view.state, query, this.origin);
       this.query = query;
-      this.view.dispatch({ effects: setSearchQuery.of(query) });
+      this.typing = true;
+      try {
+        this.view.dispatch({
+          effects: [setSearchQuery.of(query), ...(found ? [EditorView.scrollIntoView(EditorSelection.range(found.from, found.to), { y: 'center' })] : [])],
+          ...(found ? { selection: EditorSelection.single(found.from, found.to), userEvent: 'select.search' } : {}),
+        });
+      } finally {
+        this.typing = false;
+      }
     }
   }
 
@@ -240,6 +301,8 @@ class SearchPanel {
 
   update(update) {
     let changed = update.docChanged || update.selectionSet;
+    if (update.docChanged) this.origin = update.changes.mapPos(this.origin);
+    if (update.selectionSet && !this.typing) this.origin = update.state.selection.main.from;
     for (const tr of update.transactions)
       for (const effect of tr.effects)
         if (effect.is(setSearchQuery)) {
