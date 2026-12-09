@@ -81,6 +81,7 @@ const PATHS = {
   compare: () => html`<circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" /><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9" /><path d="m15 9-3-3 3-3M9 15l3 3-3 3" />`,
   pin: () => html`<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />`,
   lock: () => html`<rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />`,
+  shield: () => html`<path d="M12 3 4.5 6v6c0 4.4 3.2 7.8 7.5 9 4.3-1.2 7.5-4.6 7.5-9V6z" /><path d="m9 12 2 2 4-4" />`,
   snippet: () => html`<path d="M8 6 3 12l5 6M16 6l5 6-5 6M13.5 5l-3 14" />`,
   keyboard: () => html`<rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />`,
   unlock: () => html`<rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" />`,

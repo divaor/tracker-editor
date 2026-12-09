@@ -413,6 +413,10 @@ func (e *Editor) drawStatus(w, y int) {
 			left += "  (not text)"
 		case b.ReadOnly:
 			left += "  (read-only)"
+		case b.AsAdmin:
+			left += "  (as administrator)"
+		case b.NoWrite:
+			left += "  (no permission: saves as administrator)"
 		case b.IsNew:
 			left += "  (new file)"
 		}

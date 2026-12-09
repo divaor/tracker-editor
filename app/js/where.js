@@ -163,7 +163,10 @@ export function whereState({ kind, file, repo, disk, sync = {}, server }) {
   if (disk.missing) return { text: remote ? `Not ${there}` : 'Not on disk', tone: 'error', detail: 'Moved, renamed or deleted. Saving puts it back.' };
   if (disk.conflict) return { text: remote ? `Changed ${there}` : 'Changed on disk', tone: 'error', detail: 'Changed elsewhere while you edited it here: compare, reload, or keep yours.' };
   if (disk.saving) return { text: 'Saving…', tone: 'busy' };
-  if (disk.dirty) return { text: remote ? `Not saved ${to}` : 'Not saved', tone: 'pending', detail: 'Ctrl+S saves it.' };
+  // A file this user may not write: Save as administrator (the toast, the file bar's ⋯).
+  if (disk.dirty && disk.denied) return { text: 'Not saved · no permission', tone: 'error', detail: disk.denied.readOnly ? 'It is marked read-only.' : disk.denied.elevate ? 'Save it as administrator (the file bar’s ⋯).' : 'You may not write this file.' };
+  if (disk.dirty) return { text: remote ? `Not saved ${to}` : 'Not saved', tone: 'pending', detail: disk.asAdmin ? 'Ctrl+S saves it as administrator: the system asks first.' : 'Ctrl+S saves it.' };
   if (disk.follow) return { text: 'Following', tone: 'ok' };
+  if (disk.asAdmin) return { text: 'Saved as administrator', tone: 'ok', detail: 'Ctrl+S saves it so again: the system asks first.' };
   return { text: remote ? `Saved ${there}` : 'Saved', tone: 'ok' };
 }

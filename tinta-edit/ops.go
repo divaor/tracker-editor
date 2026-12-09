@@ -981,14 +981,68 @@ func (e *Editor) write(b *Buffer, path string, force bool, then func()) {
 			},
 		}
 	case os.IsPermission(err) || strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "Access is denied"):
-		e.choice = &Choice{
-			Question: fmt.Sprintf("You cannot write %s here.", home(path)),
-			Options: []Option{
-				{Key: 's', Label: "Save as…", Run: func() { e.saveAs(b, then) }},
-			},
+		way := findAdminWay()
+		// Saved as administrator before: again, without asking (sudo may remember the password).
+		if way.How != "" && b.AsAdmin && samePath(path, b.Path) {
+			e.writeAdmin(b, way, force, then)
+			return
 		}
+		question := fmt.Sprintf("You may not write %s.", home(path))
+		var options []Option
+		if way.How != "" && samePath(path, b.Path) {
+			options = append(options, Option{Key: 'a', Label: way.label(), Run: func() { e.writeAdmin(b, way, force, then) }})
+		} else if way.Why != "" {
+			question = fmt.Sprintf("You may not write %s (%s).", home(path), way.Why)
+		}
+		options = append(options, Option{Key: 's', Label: "Save as…", Run: func() { e.saveAs(b, then) }})
+		e.choice = &Choice{Question: question, Options: options, EnterFirst: true}
 	default:
 		e.fail("Not saved: %v", err)
+	}
+}
+
+// writeAdmin saves b through sudo, doas or UAC. sudo and doas ask for the password in the
+// terminal, so the screen is suspended meanwhile (the terminal as it was before tinta-edit).
+func (e *Editor) writeAdmin(b *Buffer, way adminWay, force bool, then func()) {
+	var err error
+	if way.How == "uac" {
+		e.say("Windows asks for permission to save %s…", b.Name())
+		e.draw()
+		err = b.SaveAsAdmin(way, force, nil)
+	} else {
+		suspended := e.s.Suspend() == nil
+		if suspended {
+			fmt.Fprintf(os.Stderr, "\r\nSaving %s as administrator (%s)…\r\n", home(b.Path), way.How)
+			err = b.SaveAsAdmin(way, force, os.Stderr)
+			e.s.Resume()
+		} else {
+			err = b.SaveAsAdmin(way, force, nil)
+		}
+	}
+	var un ErrUnencodable
+	switch {
+	case err == nil:
+		e.say("Saved %s as administrator (%d lines, %s, %s).", home(b.Path), len(b.Lines), b.Enc, eolLabel(b))
+		then()
+	case err == errChanged:
+		e.choice = &Choice{
+			Question: fmt.Sprintf("%s changed on disk since it was read.", b.Name()),
+			Options: []Option{
+				{Key: 'o', Label: "Overwrite it", Run: func() { e.writeAdmin(b, way, true, then) }},
+				{Key: 'r', Label: "Read it again (your changes go)", Run: func() { e.reload(b) }},
+			},
+		}
+	case asUnencodable(err, &un):
+		e.choice = &Choice{
+			Question: fmt.Sprintf("Windows-1252 cannot hold %q. Save as UTF-8?", string(un.Cannot)),
+			Options: []Option{
+				{Key: 'y', Label: "Yes, UTF-8", Run: func() { b.Enc = EncUTF8; e.writeAdmin(b, way, force, then) }},
+			},
+		}
+	case err == errDeclined:
+		e.fail("Not saved: no permission was given.")
+	default:
+		e.fail("Not saved as administrator: %v", err)
 	}
 }
 

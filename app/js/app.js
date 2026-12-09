@@ -26,7 +26,7 @@ import { withEols } from './textBytes.js';
 import { connIcon, connLabel, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
 import { onServers, placeKinds, refreshPlaceKinds, refreshServers, server, servers, watchServers } from './servers.js';
 import { HostKeyDialog, PromptDialog, ServerDialog, SshImportDialog } from './ui/servers.js';
-import { activeTerminal, allTerminals, applyTerminalFont, focusedTerminal, focusTerminal, localShells, moveTerminalTo, onTerminals, openTerminal, PANEL, terminalFontSize, terminalOfElement, terminalTextSize, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, unsplitTerminals } from './terminals.js';
+import { activeTerminal, allTerminals, applyTerminalFont, focusedTerminal, focusTerminal, localShells, moveTerminalTo, nextEnd, onTerminals, openTerminal, PANEL, terminalFontSize, terminalOfElement, terminalTextSize, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, unsplitTerminals } from './terminals.js';
 import { parseRunCommands, quoteFor, runCommandFor, runLine, wslPath } from './runFile.js';
 import { detectFramework, firstMessageLine, FRAMEWORKS, looksLikeTestFile, parseOutput, parseReport, placeFailures, reportExt, summaryText, testAt, testCommand, testLanguage, testsInFile, testStates } from './testRun.js';
 import { TestsPanel } from './ui/tests.js';
@@ -821,12 +821,17 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
         if (k?.kind !== 'disk') return syncNow();
         await actions.saveDisk(k.path);
       },
-      async saveDisk(path, { force = false } = {}) {
+      async saveDisk(path, { force = false, asAdmin = false } = {}) {
         hostRef.current?.flushAll();
         // A locked file: what was typed is sealed first (the file gets only its locked text).
         await locks.settled(diskKey(path));
+        // Saved as administrator once: the next saves go straight to the system's question.
+        const elevated = Boolean(window.desktop?.disk?.writeElevated) && (asAdmin || Boolean(store.diskTab(path)?.asAdmin));
         try {
-          const result = await saveDiskTab(path, { force });
+          const result = await saveDiskTab(path, { force, elevated });
+          if (result === 'saved' && elevated) toast('Saved as administrator.', { key: `admin:${path}` });
+          if (result === 'denied') actions.saveDeniedNote(path);
+          if (result === 'declined') toast('Not saved: no permission was given.', { key: `admin:${path}` });
           // A test file: its tests' marks follow what was saved.
           if (result === 'saved') actions.refreshTests?.(diskKey(path));
           // Inside a mirror: uploaded when it says so, else its note looked at again.
@@ -843,6 +848,30 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
           if (!store.diskTab(path)?.offline) toast(ipcMessage(err), { kind: 'error', timeout: 8000 });
           return 'error';
         }
+      },
+      /** A save this user may not do: why, and Save as administrator where the system can ask. */
+      saveDeniedNote(path) {
+        const denied = store.diskTab(path)?.denied;
+        const name = baseName(path);
+        if (denied?.readOnly) {
+          return toast(`“${name}” is marked read-only, so it was not saved. Clear Read-only in its Properties (Explorer), then save again.`, { kind: 'error', timeout: 10000, key: `admin:${path}` });
+        }
+        if (!denied?.elevate || !window.desktop?.disk?.writeElevated) {
+          return toast(`You do not have permission to save “${name}”, so it was not saved. Save a copy elsewhere (Ctrl+Shift+S), or change the file's permissions.`, { kind: 'error', timeout: 10000, key: `admin:${path}` });
+        }
+        toast(`You do not have permission to save “${name}”. ${denied.words}`, {
+          kind: 'error',
+          timeout: 15000,
+          key: `admin:${path}`,
+          action: { label: 'Save as administrator', run: () => actions.saveDisk(path, { asAdmin: true }) },
+        });
+      },
+      /** The open disk tab saved as administrator (command save-admin, the file bar's ⋯). */
+      saveAsAdmin(path = parseKey(store.session.active)?.kind === 'disk' ? parseKey(store.session.active).path : null) {
+        if (!path) return toast('Saving as administrator is for files on this computer.');
+        if (isRemotePath(path) || isContentPath(path)) return toast('Files on servers and from other apps are saved as their own user, not as administrator.');
+        if (!window.desktop?.disk?.writeElevated) return toast('Saving as administrator works in the desktop app.');
+        return actions.saveDisk(path, { asAdmin: true });
       },
       /** Files written elsewhere (Folders' Line endings): their open tabs without unsaved edits read them again. */
       reloadCleanDiskTabs(paths) {
@@ -4583,6 +4612,34 @@ export function App() {
       return null;
     }
   };
+  /**
+   * A terminal on this computer as administrator (command terminal-admin, the + menus): a new one
+   * with the elevation typed into it (sudo -s, Windows' own sudo inline, gsudo), else on Windows an
+   * elevated PowerShell window of its own (UAC). Nothing is elevated without the system asking.
+   */
+  actions.adminTerminal = async (dir = actions.localTerminalDir(), { host = PANEL } = {}) => {
+    const t = window.desktop?.terminal;
+    if (!t?.admin) return toast('A terminal as administrator works in the desktop app.');
+    let info;
+    try {
+      info = await t.admin(getSettings().terminalShell ?? '');
+    } catch (err) {
+      return toast(ipcMessage(err), { kind: 'error' });
+    }
+    if (info.how === 'window') {
+      const done = await t.adminWindow(dir || '').catch((err) => ({ error: ipcMessage(err) }));
+      if (done.cancelled) return toast('Windows was not given permission, so no window opened.');
+      if (done.error) return toast(done.error, { kind: 'error', timeout: 8000 });
+      return toast('PowerShell as administrator opened in a window of its own. To have it here in Tinta, turn on sudo (Windows Settings → System → For developers → Enable sudo, Inline) or install gsudo.', { timeout: 14000 });
+    }
+    if (!info.how) return toast('Neither sudo nor doas is installed here, so a terminal cannot become an administrator’s.', { kind: 'error' });
+    const s = await actions.openTerminal('local', dir, { host, shell: info.shell ?? null, name: 'Administrator' });
+    if (!s || s.exited) return;
+    // Typed once its shell's first prompt came (our integration says when), as you would.
+    if (s.integrated && !s.prompted) await nextEnd(s, 8000);
+    else await new Promise((r) => setTimeout(r, 300));
+    typeInTerminal(s, `${info.line}\r`);
+  };
   /** Where a terminal on this computer starts: the open file's folder, else the one shown in Folders. */
   actions.localTerminalDir = () => {
     const k = parseKey(store.session.active);
@@ -5001,7 +5058,7 @@ export function App() {
    * F5: runs the open file in a terminal, in its folder (on this computer, or on its server
    * over SSH), saved first. The command comes from its type (runFile.js), or Settings.
    */
-  actions.runFile = async ({ key } = {}) => {
+  actions.runFile = async ({ key, admin = false } = {}) => {
     if (!terminalsAvailable()) return toast('Running files works in the desktop app.', { kind: 'error' });
     const k = parseKey(typeof key === 'string' ? key : store.session.active);
     if (k?.kind !== 'disk') return toast('Run works on files in a folder, on this computer or on a server: open one from Folders (or save this one there).');
@@ -5020,11 +5077,30 @@ export function App() {
     // Quoted for the shell the terminal runs (PowerShell, cmd, Git Bash, WSL…), known once it does.
     const commandFor = (kind) => runCommandFor(file, { platform, kind, custom });
     if (!commandFor(platform === 'win32' ? 'powershell' : 'posix')) return left.includes('run') ? projectLeftOut(project, left) : toast(`No run command for ${file.name}. Add one for its type in Settings → Editor → Run commands.`);
+    // As administrator: the command after sudo (gsudo, doas), in a terminal of its own; asked for here.
+    let prefix = '';
+    if (admin) {
+      if (remote && (conn?.system === 'windows' || ['docker', 'wsl'].includes(conn?.protocol))) return toast('Running as administrator on that server is not offered: open a terminal there and use its own way.');
+      const info = remote ? { how: 'sudo' } : await window.desktop?.terminal?.admin?.(getSettings().terminalShell ?? '').catch(() => null);
+      prefix = { 'sudo-windows': 'sudo', gsudo: 'gsudo', sudo: 'sudo', doas: 'doas' }[info?.how] ?? '';
+      if (!prefix) {
+        return toast(
+          info?.how === 'window'
+            ? 'To run it as administrator in Tinta, turn on sudo (Windows Settings → System → For developers → Enable sudo, Inline) or install gsudo. Or open a terminal as administrator (+ in the terminal).'
+            : 'Neither sudo nor doas is installed here.',
+          { timeout: 12000 },
+        );
+      }
+    }
     hostRef.current?.flushAll(); // what was typed a moment ago counts
     if (store.diskTab(k.path)?.dirty && (await actions.saveDisk(k.path)) !== 'saved') return;
     setTerminalShown(true);
+    const commandAs = (kind) => {
+      const command = commandFor(kind) ?? commandFor(platform === 'win32' ? 'powershell' : 'posix');
+      return prefix ? `${prefix} ${command}` : command;
+    };
     try {
-      await runInTerminal(remote ? conn.id : 'local', { cwd: file.dir, line: (kind) => runLine({ command: commandFor(kind) ?? commandFor(platform === 'win32' ? 'powershell' : 'posix'), dir: file.dir, kind, env: project?.settings.env }) });
+      await runInTerminal(remote ? conn.id : 'local', { cwd: file.dir, ...(admin ? { task: 'admin', label: 'Administrator' } : {}), line: (kind) => runLine({ command: commandAs(kind), dir: file.dir, kind, env: project?.settings.env }) });
       projectLeftOut(project, left);
     } catch (err) {
       toast(ipcMessage(err), { kind: 'error', timeout: 8000 });
@@ -6159,6 +6235,7 @@ export function App() {
       new: () => actions.newFile(),
       'open-disk': () => actions.openFromDisk(),
       'save-copy': () => actions.saveCopy(),
+      'save-admin': () => actions.saveAsAdmin(),
       'drawio-new': () => actions.newDiagram(),
       'drawio-text': () =>
         !isDiagramName(tabName(store.session.active ?? ''))
@@ -6208,6 +6285,7 @@ export function App() {
       'wsl-open': () => actions.pickPlace('wsl'),
       terminal: () => actions.toggleTerminal(),
       'terminal-split': () => actions.splitTerminal(),
+      'terminal-admin': () => actions.adminTerminal(),
       'terminals-tab': () => actions.terminalsTab(),
       'terminals-tab-new': () => actions.openTerminalsTab(),
       'terminal-sessions': () => actions.showSavedTerminalSessions(),
@@ -6218,6 +6296,7 @@ export function App() {
       'terminal-rename': () => actions.renameTerminal(),
       'terminal-reopen': () => actions.reopenLastTerminals(),
       'run-file': () => actions.runFile(),
+      'run-file-admin': () => actions.runFile({ admin: true }),
       'test-at-cursor': () => actions.runTests({ scope: 'cursor' }),
       'test-file': () => actions.runTests({ scope: 'file' }),
       'test-again': () => actions.runTests({ scope: 'again' }),

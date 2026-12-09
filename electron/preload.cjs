@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('desktop', {
     editorConfig: (path) => ipcRenderer.invoke('disk:editorconfig', path),
     readAppended: (path, offset, opts) => ipcRenderer.invoke('disk:read-appended', path, offset, opts),
     write: (path, text, opts) => ipcRenderer.invoke('disk:write', path, text, opts),
+    writeElevated: (path, text, opts) => ipcRenderer.invoke('disk:write-elevated', path, text, opts),
     // Bytes made here (a diagram's PNG): a new file, or `opts.replace` one there.
     writeBytes: (path, bytes, opts) => ipcRenderer.invoke('disk:write-bytes', path, bytes, opts),
     stat: (path) => ipcRenderer.invoke('disk:stat', path),
@@ -334,6 +335,9 @@ contextBridge.exposeInMainWorld('desktop', {
     endKept: (connId, keep) => ipcRenderer.invoke('term:end-kept', connId, keep),
     // The shells on this computer ({ id, label, kind }), to open one by its id.
     shells: () => ipcRenderer.invoke('term:shells'),
+    // A terminal as administrator: what to type into a new one ({ how, line, shell }), or Windows' elevated window.
+    admin: (wanted) => ipcRenderer.invoke('term:admin', wanted),
+    adminWindow: (dir) => ipcRenderer.invoke('term:admin-window', dir),
     // Tasks in the projects around these folders (package.json, Makefile, pyproject.toml, composer.json).
     tasks: (dirs) => ipcRenderer.invoke('tasks:files', dirs),
     // Running tests: the project around a test file, a report file for a run, and what it wrote.

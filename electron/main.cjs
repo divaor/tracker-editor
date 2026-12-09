@@ -752,6 +752,7 @@ app.whenReady().then(() => mirrorTransfers().then((t) => t.prune()).catch(() => 
 // shell reaches everything anyway, and it starts only when the person opens one.
 const { StringDecoder } = require('node:string_decoder');
 const localShell = require('./localShell.cjs');
+const elevate = require('./elevate.cjs');
 const terminals = new Map(); // id → { stream }
 const clampInt = (n, min, max, fallback) => (Number.isFinite(Number(n)) ? Math.min(max, Math.max(min, Math.round(Number(n)))) : fallback);
 // The shells on this computer (Settings and the panel's New terminal): ids and names only; the
@@ -762,6 +763,46 @@ const shellsHere = async () => {
   return localShell.listShells({ distros: process.platform === 'win32' ? await wslDistros : [] });
 };
 ipcMain.handle('term:shells', guard(async () => (await shellsHere()).map(({ id, label, kind }) => ({ id, label, kind }))));
+// ---- Terminals as administrator (elevate.cjs adminTerminalOf) ----
+// What the page types into a new terminal to elevate it, or that Windows opens an elevated window.
+// Nothing runs here but `reg query` of Windows' sudo setting; programs are looked for in fixed places and on PATH.
+function regSudoMode() {
+  try {
+    const out = require('node:child_process').execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'),
+      ['query', 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo', '/v', 'Enabled'], { windowsHide: true, timeout: 5000, encoding: 'utf8' });
+    return elevate.sudoModeOf(out);
+  } catch {
+    return 0;
+  }
+}
+function gsudoHere() {
+  const dirs = (process.env.PATH ?? process.env.Path ?? '').split(';').filter(Boolean).map((d) => d.replace(/^"|"$/g, ''));
+  const known = [
+    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'gsudo', 'Current'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'),
+    process.env.ProgramData && path.join(process.env.ProgramData, 'chocolatey', 'bin'),
+    path.join(os.homedir(), 'scoop', 'shims'),
+  ].filter(Boolean);
+  return [...dirs, ...known].some((d) => fs.existsSync(path.join(d, 'gsudo.exe')));
+}
+async function adminTerminalInfo(wanted = '') {
+  if (process.platform === 'win32') {
+    const hasSudo = fs.existsSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'sudo.exe'));
+    const shells = await shellsHere();
+    return elevate.adminTerminalOf({ platform: 'win32', hasSudo, sudoMode: hasSudo ? regSudoMode() : 0, gsudo: gsudoHere(), wanted: String(wanted ?? ''), shells });
+  }
+  const posixSudo = findSystemProgram('sudo') ? 'sudo' : findSystemProgram('doas') ? 'doas' : null;
+  return elevate.adminTerminalOf({ platform: process.platform, posixSudo });
+}
+ipcMain.handle('term:admin', guard(async (_e, wanted) => adminTerminalInfo(wanted)));
+ipcMain.handle('term:admin-window', guard(async (_e, dir) => {
+  if (process.platform !== 'win32') throw new Error('An administrator’s window is for Windows.');
+  if (dir && isRemote(dir)) throw new Error('Terminals on servers open in the editor.');
+  const folder = dir ? checkDir(dir) : os.homedir();
+  const info = await adminTerminalInfo('pwsh');
+  const pwsh = info.shell === 'pwsh' ? (await shellsHere()).find((s) => s.id === 'pwsh')?.file ?? '' : '';
+  return elevate.openAdminWindow({ dir: folder, run: elevate.spawnRun, systemRoot: process.env.SystemRoot, shellFile: pwsh });
+}));
 // ---- Settings per project: the nearest .tracker-editor.json above a file (projectSettings.cjs) ----
 // Looked for up to the folder picked (only a file's own folder for a file opened alone), a Git
 // repository's top or 6 up; on servers through their connection. What changes what runs (run
@@ -1400,10 +1441,58 @@ ipcMain.handle('disk:read-appended', guard((_e, file, offset, opts) =>
 ipcMain.handle('disk:write', guard((_e, file, text, opts) => {
   if (typeof text !== 'string') throw new Error('Nothing to save');
   if (isRemote(file)) return remote.write(file, text, opts ?? {});
-  const saved = disk.writeTextFile(checkFile(file), text, opts ?? {});
+  const target = checkFile(file);
+  let saved;
+  try {
+    saved = disk.writeTextFile(target, text, opts ?? {});
+  } catch (err) {
+    // Not allowed to write it: the page offers Save as administrator (disk:write-elevated).
+    if (elevate.isDenied(err)) return deniedWrite(target);
+    throw err;
+  }
   // Pages served from its folder reload (Run's browser page, the preview with its scripts).
   if (!saved.conflict) previewHost?.changed(file);
   return saved;
+}));
+
+// ---- Saving as administrator (electron/elevate.cjs) ----
+// pkexec only from the system's own folders, never from PATH.
+const findSystemProgram = (name) => ['/usr/bin', '/bin', '/usr/local/bin'].map((d) => path.join(d, name)).find((p) => fs.existsSync(p)) ?? null;
+const elevationHere = () => elevate.elevationOf({ platform: process.platform, findProgram: findSystemProgram });
+function deniedWrite(target) {
+  let readOnly = false;
+  try {
+    // Windows' read-only attribute: no write bit. An administrator cannot write it either.
+    readOnly = process.platform === 'win32' && fs.existsSync(target) && !(fs.statSync(target).mode & 0o200);
+  } catch {
+    // as denied
+  }
+  const how = readOnly ? null : elevationHere();
+  return { denied: true, readOnly, elevate: how, words: elevate.elevationWords(how) };
+}
+// The same checks as disk:write (the file allowed, unchanged since it was read), then the system's question.
+ipcMain.handle('disk:write-elevated', guard(async (_e, file, text, opts = {}) => {
+  if (typeof text !== 'string') throw new Error('Nothing to save');
+  if (isRemote(file)) throw new Error('Files on servers are saved as the user you connect as.');
+  const target = checkFile(file);
+  const { eol, bom, encoding, eols, expectedMtime, force = false } = opts ?? {};
+  if (!force && expectedMtime && fs.existsSync(target)) {
+    const now = fs.statSync(target).mtimeMs;
+    if (Math.abs(now - expectedMtime) > 1) return { conflict: true, mtimeMs: now };
+  }
+  const bytes = disk.encode(text, { eol, bom, encoding, eols });
+  const done = await elevate.writeElevated({
+    platform: process.platform, file: target, bytes, run: elevate.spawnRun, fs, tmpdir: app.getPath('temp'),
+    findProgram: findSystemProgram, systemRoot: process.env.SystemRoot, name: path.basename(target),
+  });
+  if (!done.ok) return done;
+  previewHost?.changed(file);
+  try {
+    const stat = fs.statSync(target);
+    return { mtimeMs: stat.mtimeMs, size: stat.size, elevated: true };
+  } catch {
+    return { mtimeMs: Date.now(), size: bytes.length, elevated: true };
+  }
 }));
 // Bytes made by the page (a draw.io diagram's PNG export, ui/diagramView.js) into a file allowed as
 // disk:write's are: a new one (refused when one is there) or, with `replace`, over it.

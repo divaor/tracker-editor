@@ -172,6 +172,12 @@ func run(args []string) int {
 		e.fail("Not opened: %s", strings.Join(problems, "; "))
 	case e.buf().IsNew:
 		e.say("%s is a new file: Ctrl+S makes it. F1 for help.", e.buf().Name())
+	case e.buf().NoWrite && !e.buf().ReadOnly:
+		if way := findAdminWay(); way.How != "" {
+			e.say("You may not write %s: Ctrl+S offers to save it as administrator.", e.buf().Name())
+		} else {
+			e.say("You may not write %s (%s).", e.buf().Name(), way.Why)
+		}
 	case e.buf().Mixed:
 		e.say("This file mixes line endings: each line keeps its own (Ctrl+P → Line endings).")
 	default:

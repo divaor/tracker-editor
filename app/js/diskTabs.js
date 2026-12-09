@@ -48,9 +48,12 @@ export const setSaveQuestions = (fn) => {
 /**
  * Writes the tab's text: 'saved', or 'conflict' when the file changed on disk or on the server
  * (unless `force`), 'cancelled' when a question before it was answered so, 'undecided' when one is
- * needed and `quiet` (saving by itself) says not to ask.
+ * needed and `quiet` (saving by itself) says not to ask, 'denied' when this user may not write it
+ * (the tab's `denied`: { elevate, words, readOnly }). With `elevated`, the system asks for an
+ * administrator first (desktop: UAC, macOS's password, polkit): 'saved', 'conflict', 'declined'
+ * (the person said no) or an error thrown.
  */
-export async function saveDiskTab(path, { force = false, quiet = false } = {}) {
+export async function saveDiskTab(path, { force = false, quiet = false, elevated = false } = {}) {
   let tab = store.diskTab(path);
   if (!tab) return 'missing';
   const questions = saveQuestions(tab);
@@ -67,17 +70,31 @@ export async function saveDiskTab(path, { force = false, quiet = false } = {}) {
   let result;
   try {
     // The size too: some FTP servers give no exact time.
-    result = await bridge().write(path, text, { eol: ends.eol, eols: ends.eols, bom: tab.bom, encoding: tab.encoding, expectedMtime: tab.mtimeMs, expectedSize: tab.size, force });
+    const opts = { eol: ends.eol, eols: ends.eols, bom: tab.bom, encoding: tab.encoding, expectedMtime: tab.mtimeMs, expectedSize: tab.size, force };
+    result = await (elevated ? bridge().writeElevated(path, text, opts) : bridge().write(path, text, opts));
   } catch (err) {
     store.diskPatch(path, { saving: false, ...(unreachable(path, err) ? { offline: true } : {}) });
     throw err;
+  }
+  if (result.denied) {
+    store.diskPatch(path, { saving: false, denied: { elevate: result.elevate ?? null, words: result.words ?? '', readOnly: Boolean(result.readOnly) } });
+    return 'denied';
+  }
+  if (result.cancelled) {
+    store.diskPatch(path, { saving: false });
+    return 'declined';
+  }
+  if (result.error) {
+    store.diskPatch(path, { saving: false });
+    throw new Error(result.error);
   }
   if (result.conflict) {
     store.diskPatch(path, { conflict: true, saving: false, offline: false });
     return 'conflict';
   }
-  store.diskSaved(path, { text, ...result, ends });
-  store.diskPatch(path, { saving: false, offline: false });
+  store.diskSaved(path, { text, mtimeMs: result.mtimeMs, size: result.size, ends });
+  // Saved as administrator: the next save goes straight to the system's question.
+  store.diskPatch(path, { saving: false, offline: false, denied: null, ...(elevated ? { asAdmin: true } : {}) });
   return 'saved';
 }
 

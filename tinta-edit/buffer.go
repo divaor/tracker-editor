@@ -39,6 +39,8 @@ type Buffer struct {
 	Eol      byte // for new lines
 	Mixed    bool
 	ReadOnly bool
+	NoWrite  bool // this user may not write the file: it saves as administrator (admin.go)
+	AsAdmin  bool // saved as administrator once: the next saves go that way without asking
 	IsNew    bool // the file is not there yet: saving makes it
 	ModTime  time.Time
 	Size     int64

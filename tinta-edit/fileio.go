@@ -78,7 +78,8 @@ func (b *Buffer) Load() error {
 		return errBinary
 	}
 	b.ModTime, b.Size = st.ModTime(), st.Size()
-	b.ReadOnly = !writable(b.Path)
+	// Not writable here: still edited, and Ctrl+S offers to save it as administrator.
+	b.NoWrite = !writable(b.Path)
 	return nil
 }
 
@@ -109,7 +110,7 @@ func (b *Buffer) Save(path string, force bool) error {
 			return errChanged
 		}
 	}
-	if err := writeFile(path, data); err != nil {
+	if err := saveFile(path, data); err != nil {
 		return err
 	}
 	if st, err := os.Stat(path); err == nil {
@@ -119,7 +120,7 @@ func (b *Buffer) Save(path string, force bool) error {
 		b.Path = path
 		b.detectLang()
 	}
-	b.IsNew, b.ReadOnly, b.formatChanged = false, false, false
+	b.IsNew, b.ReadOnly, b.NoWrite, b.formatChanged = false, false, false, false
 	b.savedAt = len(b.undo)
 	b.Seal()
 	return nil
@@ -136,6 +137,9 @@ func samePath(a, b string) bool {
 	}
 	return x == y
 }
+
+// saveFile is what Save writes with (tests stand in a refusal: they run as root here).
+var saveFile = writeFile
 
 // writeFile: a new file is made whole beside it and renamed; one that is there gets the copy
 // beside it first, then is written in place, and the copy goes.

@@ -90,6 +90,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: npx electron scripts/windows-shortcuts-check.cjs
+      # Save as administrator the whole way through Start-Process -Verb RunAs (electron/elevate.cjs).
+      - name: Save as administrator
+        if: runner.os == 'Windows'
+        timeout-minutes: 4
+        shell: bash
+        run: node scripts/windows-admin-check.cjs
       # The diagram editor (draw.io, about 40 MB, never committed): the pinned tag fetched by
       # scripts/drawio.mjs into app/vendor/drawio/, which the installers carry; kept between runs.
       - uses: actions/cache@v5

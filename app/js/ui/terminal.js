@@ -266,6 +266,13 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
           ...[chosen, ...shells.filter((sh) => sh !== chosen)].map((sh) => ({ key: `sh-${sh.id}`, label: sh.label, icon: 'disk', hint: sh === chosen ? 'The usual one (Settings)' : undefined, run: () => open('local', actions.localTerminalDir(), { shell: sh.id }) })),
         ]
       : [{ label: KINDS.disk.label, icon: 'disk', hint: actions.localTerminalDir() || 'Your home folder', run: here }]),
+    window.desktop?.terminal?.admin && {
+      key: 'admin',
+      label: 'As administrator',
+      icon: 'shield',
+      hint: window.desktop.platform === 'win32' ? 'Windows’ own sudo or gsudo here, else an elevated window (UAC)' : 'sudo -s: it asks for your password here',
+      run: () => actions.adminTerminal(actions.localTerminalDir(), { host }),
+    },
     { separator: true },
     ...sftp.map((c) => ({ label: connLabel(c), hint: connDetail(c), icon: connIcon(c), run: () => open(c.id) })),
     { label: sftp.length ? 'Connect to a new server…' : 'Connect to a server…', icon: 'plus', hint: 'SSH: a terminal there, its files in Folders', run: () => actions.connectTerminalServer(current, null, { host }) },

@@ -104,8 +104,8 @@ function later(key, fn, ms = 250) {
   }, ms));
 }
 // A disk tab's text is kept only while it has unsaved edits; otherwise it is read from disk again.
-// `saving` and `offline` are for now only (a server that was not reached may be reachable after a restart).
-const savedDiskTabs = () => [...diskTabs.values()].map(({ saving, offline, ...t }) => (t.dirty ? t : { ...t, text: '', eolBase: undefined, stale: true }));
+// `saving`, `offline` and `denied` are for now only (a server that was not reached may be reachable after a restart); `asAdmin` too (asked again after a restart).
+const savedDiskTabs = () => [...diskTabs.values()].map(({ saving, offline, denied, asAdmin, ...t }) => (t.dirty ? t : { ...t, text: '', eolBase: undefined, stale: true }));
 
 const persist = {
   files: (ms) => later('files', () => kvSet('files', [...files.values()]), ms),
