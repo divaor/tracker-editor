@@ -280,7 +280,8 @@ function EditorCard({ settings, actions }) {
         onChange=${(v) => saveSettings({ autoName: v })} />
       <${Check} checked=${settings.autoFile} label="File new notes under a project, with tags" hint="By the model, from your projects and the tags you use. Undo is in the message."
         onChange=${(v) => saveSettings({ autoFile: v })} />
-      ${isDesktopApp() && html`<${TerminalShellField} settings=${settings} />`}
+      ${(isDesktopApp() || window.desktop?.linux) && html`<${TerminalShellField} settings=${settings} />`}
+      ${window.desktop?.linux && html`<${LinuxField} actions=${actions} />`}
       ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalTmux !== false} label="Keep terminals on SSH servers running (tmux)" hint="When the server has tmux: a dropped connection, a restart or Reopen takes the terminal up again, with its output and what runs in it. × on its tab ends it there."
         onChange=${(v) => saveSettings({ terminalTmux: v })} />`}
       ${window.desktop?.terminal && html`<${Check} checked=${settings.terminalKeepOutput !== false} label="Keep what Terminals tabs show (on this device)" hint="A Terminals tab comes back with each terminal's last 1,000 lines, colors too, above its new shell. Kept here only, never synced. Off: nothing is kept, and what was kept goes."
@@ -368,6 +369,30 @@ function TerminalShellField({ settings }) {
       <option value="">${shells[0].label} (the usual one)</option>
       ${shells.slice(1).map((sh) => html`<option key=${sh.id} value=${sh.id}>${sh.label}</option>`)}
     </select>
+  </${Field}>`;
+}
+
+/** The Android app's Linux (electron/phoneLinux.cjs): installed or not, its size, open, install, remove. */
+function LinuxField({ actions }) {
+  const [status, setStatus] = useState(null);
+  useEffect(() => {
+    const look = () => window.desktop.linux.status().then(setStatus, () => setStatus(null));
+    look();
+    window.addEventListener('linux:changed', look);
+    return () => window.removeEventListener('linux:changed', look);
+  }, []);
+  if (!status?.available) return null;
+  const mb = (n) => `${Math.max(1, Math.round(n / 1048576))} MB`;
+  const on = status.installed;
+  return html`<${Field} label="Linux on this phone" hint=${on
+    ? `${on.label} ${on.version}, ${mb(on.size)}. In the terminal's + (or Linux terminal in the command palette). Add programs with apk: apk add python3 py3-pip git. Your phone's files are in /sdcard.`
+    : 'A Linux system of its own in the app (Alpine, about 4 MB to download), with apk to add Python, pip, git, Node.js and more. It runs through PRoot: no root, nothing on the phone changes.'}>
+    <div class="form-actions">
+      ${on
+        ? html`<button type="button" class="btn sm" onClick=${() => actions.linuxTerminal()}><${Icon} name="terminal" size=${15} />Open a Linux terminal</button>
+            <button type="button" class="btn ghost sm danger" onClick=${() => actions.removeLinux()}><${Icon} name="trash" size=${15} />Remove…</button>`
+        : html`<button type="button" class="btn sm" disabled=${status.busy} onClick=${() => actions.installLinux()}><${Icon} name="download" size=${15} />${status.busy ? 'Installing…' : `Install ${status.offered[0]?.label ?? 'Linux'}…`}</button>`}
+    </div>
   </${Field}>`;
 }
 

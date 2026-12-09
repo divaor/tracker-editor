@@ -673,6 +673,14 @@ function install() {
       onData: (cb) => nodeOn('term:data', cb),
       onExit: (cb) => nodeOn('term:exit', cb),
     },
+    // Linux on the phone (electron/phoneLinux.cjs): installed when asked, then a shell of the terminal.
+    linux: {
+      status: () => nodeInvoke('linux:status'),
+      install: (id) => nodeInvoke('linux:install', id),
+      stop: () => nodeInvoke('linux:stop'),
+      remove: () => nodeInvoke('linux:remove'),
+      onProgress: (cb) => nodeOn('linux:progress', cb),
+    },
     // Settings per project: trusting one is asked by the app's Node.js through the phone's own dialog.
     project: {
       settings: (target, opts) => nodeInvoke('project:settings', target, opts),

@@ -164,6 +164,7 @@ export const COMMAND_LIST = [
   { id: 'outline', group: 'View', label: 'Outline and links', keys: 'Mod+Shift+O' },
   { id: 'terminal', group: 'View', label: 'Terminal (this computer or a server)', keys: 'Ctrl+`', only: 'desktop', android: true },
   { id: 'terminal-split', group: 'View', label: 'Two terminals side by side (or one again)', only: 'desktop', android: true, hint: 'Or drag a terminal tab onto the left or right half of the panel' },
+  { id: 'linux-terminal', group: 'View', label: 'Linux terminal (Python, pip, apk, git…)', only: 'desktop', android: true, hint: 'Android: Alpine Linux in the app (downloaded once, about 4 MB). Windows: WSL (installed when missing). Linux: this computer’s own' },
   { id: 'terminal-admin', group: 'View', label: 'New terminal as administrator', only: 'desktop', hint: 'sudo -s on macOS and Linux; on Windows its own sudo (inline) or gsudo in Tinta, else an elevated PowerShell window (UAC)' },
   { id: 'terminals-tab', group: 'View', label: 'Terminals tab: terminals full size, brought back as they were', keys: 'Ctrl+Shift+`', only: 'desktop', android: true, hint: 'In one: another terminal there; else the one shown last, or a new one. Its terminals come back in their folders with their output when the app starts again' },
   { id: 'terminals-tab-new', group: 'View', label: 'New Terminals tab', only: 'desktop', android: true, hint: 'A session of its own: one terminal where you are, more with +' },

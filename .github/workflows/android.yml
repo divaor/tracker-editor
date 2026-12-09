@@ -12,6 +12,7 @@ on:
       - 'package-lock.json'
       - 'mobile/**'
       - 'scripts/android-node.js'
+      - 'scripts/android-linux.mjs'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -37,12 +38,18 @@ jobs:
           path: android/app/libnode
           key: libnode-${{ hashFiles('scripts/android-node.js') }}
       - run: npm run android:node
+      # PRoot for Linux on the phone (termux/proot + talloc, built with the NDK): kept between runs.
+      - uses: actions/cache@v5
+        with:
+          path: android/app/linux
+          key: proot-${{ hashFiles('scripts/android-linux.mjs') }}
+      - run: node scripts/android-linux.mjs
       - run: ./gradlew assembleDebug --no-daemon --stacktrace
         working-directory: android
       - name: Check what the APK holds
         run: |
           apk=$(ls android/app/build/outputs/apk/debug/*.apk)
-          for f in lib/arm64-v8a/libnode.so lib/arm64-v8a/libnodehost.so lib/arm64-v8a/libtrackerpty.so lib/arm64-v8a/libc++_shared.so assets/nodejs/mobile/node/main.cjs assets/nodejs/electron/main.cjs assets/nodejs/node_modules/ssh2/package.json assets/public/index.html assets/public/vendor/ocr/eng.traineddata assets/public/vendor/ocr/spa.traineddata; do
+          for f in lib/arm64-v8a/libnode.so lib/arm64-v8a/libnodehost.so lib/arm64-v8a/libtrackerpty.so lib/arm64-v8a/libc++_shared.so lib/arm64-v8a/libproot.so lib/arm64-v8a/libproot-loader.so assets/nodejs/mobile/node/main.cjs assets/nodejs/electron/main.cjs assets/nodejs/node_modules/ssh2/package.json assets/public/index.html assets/public/vendor/ocr/eng.traineddata assets/public/vendor/ocr/spa.traineddata; do
             unzip -l "$apk" "$f" > /dev/null || { echo "::error::$f is missing from the APK"; exit 1; }
           done
           ls -l "$apk"

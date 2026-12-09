@@ -4640,6 +4640,89 @@ export function App() {
     else await new Promise((r) => setTimeout(r, 300));
     typeInTerminal(s, `${info.line}\r`);
   };
+  // ---- A Linux terminal: Alpine on the phone (electron/phoneLinux.cjs), WSL on Windows ----
+  const megabytes = (n) => Math.max(1, Math.round(n / 1048576));
+  /** The phone's Linux installed (asked first: what it downloads and takes), then a terminal of it. */
+  actions.installLinux = async (id = 'alpine') => {
+    const L = window.desktop?.linux;
+    if (!L) return toast('Linux on the phone comes with the Android app.');
+    const status = await L.status().catch(() => null);
+    if (!status?.available) return toast('This build of the app has no PRoot, so it cannot run Linux.', { kind: 'error' });
+    if (status.installed) return actions.linuxTerminal();
+    if (status.busy) return toast('Linux is being installed already.');
+    const offer = status.offered.find((d) => d.id === id) ?? status.offered[0];
+    if (!offer) return toast('No Linux system is offered for this phone’s processor.', { kind: 'error' });
+    const ask = `Install ${offer.label} ${offer.version}?\n\nIt downloads ${megabytes(offer.download)} MB from alpinelinux.org (checked before it is used) and takes about ${megabytes(offer.download * 2.4)} MB in the app; more as you add programs with apk (Python with pip: about 60 MB).`;
+    if (!confirm(ask)) return;
+    const words = { download: `Downloading ${offer.label}`, unpack: `Unpacking ${offer.label}`, prepare: `Preparing ${offer.label}` };
+    const show = (p) => {
+      const pct = p.total ? ` ${Math.min(100, Math.floor((p.done / p.total) * 100))}%` : '';
+      toast(`${words[p.phase] ?? 'Installing'}…${pct}`, { key: 'linux-install', timeout: 120000, action: { label: 'Stop', run: () => L.stop() } });
+    };
+    const off = L.onProgress(show);
+    show({ phase: 'download', done: 0, total: 0 });
+    try {
+      const info = await L.install(offer.id);
+      dismissToast('linux-install');
+      toast(`${info.label} ${info.version} is ready: add programs with apk (apk add python3 py3-pip).`, { timeout: 10000 });
+      window.dispatchEvent(new CustomEvent('linux:changed'));
+      await actions.linuxTerminal();
+    } catch (err) {
+      dismissToast('linux-install');
+      const message = ipcMessage(err);
+      toast(/Stopped/.test(message) ? 'Linux was not installed (stopped).' : `Linux was not installed: ${message}`, { kind: /Stopped/.test(message) ? 'info' : 'error', timeout: 10000 });
+    } finally {
+      off?.();
+    }
+  };
+  /** Removes the phone's Linux and all that was added to it (asked first). */
+  actions.removeLinux = async () => {
+    const L = window.desktop?.linux;
+    const status = await L?.status().catch(() => null);
+    if (!status?.installed) return;
+    if (!confirm(`Remove ${status.installed.label} and everything installed in it (${megabytes(status.installed.size)} MB)? Its terminals end, and files kept in its own folders (/root) go too. Your phone's files (/sdcard) stay.`)) return;
+    try {
+      await L.remove();
+      toast(`${status.installed.label} was removed.`);
+      window.dispatchEvent(new CustomEvent('linux:changed'));
+    } catch (err) {
+      toast(ipcMessage(err), { kind: 'error' });
+    }
+  };
+  /**
+   * A Linux terminal (command linux-terminal): the phone's Alpine (installed first when it is not);
+   * on Windows a WSL distribution's (WSL installed first when there is none); on Linux this computer's
+   * own; on macOS, the ways there are.
+   */
+  actions.linuxTerminal = async () => {
+    const dir = actions.localTerminalDir();
+    if (window.desktop?.linux) {
+      const status = await window.desktop.linux.status().catch(() => null);
+      if (!status?.installed) return actions.installLinux();
+      return actions.openTerminal('local', dir, { shell: 'linux' });
+    }
+    if (!terminalsAvailable()) return toast('Terminals work in the desktop and Android apps.');
+    const platform = window.desktop?.platform;
+    if (platform === 'linux') return actions.openTerminal('local', dir);
+    if (platform === 'darwin') {
+      return toast('macOS runs Python, pip and most Linux tools itself (with Homebrew for more). For a whole Linux system: Docker Desktop or OrbStack, then File → Open a Docker container.', { timeout: 14000 });
+    }
+    const shells = await localShells();
+    const wsl = shells.find((sh) => sh.kind === 'wsl');
+    if (wsl) return actions.openTerminal('local', dir, { shell: wsl.id });
+    toast('WSL (Linux on Windows) is not installed. Install it now? It takes a few minutes, Windows asks for permission, and it may want a restart.', {
+      timeout: 20000,
+      action: {
+        label: 'Install WSL',
+        run: async () => {
+          const s = await actions.openTerminal('local', dir, { shell: shells.find((sh) => sh.id === 'pwsh' || sh.id === 'powershell')?.id ?? null, name: 'Install WSL' });
+          if (!s || s.exited) return;
+          if (s.integrated && !s.prompted) await nextEnd(s, 8000);
+          typeInTerminal(s, 'wsl --install -d Debian\r');
+        },
+      },
+    });
+  };
   /** Where a terminal on this computer starts: the open file's folder, else the one shown in Folders. */
   actions.localTerminalDir = () => {
     const k = parseKey(store.session.active);
@@ -6286,6 +6369,7 @@ export function App() {
       terminal: () => actions.toggleTerminal(),
       'terminal-split': () => actions.splitTerminal(),
       'terminal-admin': () => actions.adminTerminal(),
+      'linux-terminal': () => actions.linuxTerminal(),
       'terminals-tab': () => actions.terminalsTab(),
       'terminals-tab-new': () => actions.openTerminalsTab(),
       'terminal-sessions': () => actions.showSavedTerminalSessions(),

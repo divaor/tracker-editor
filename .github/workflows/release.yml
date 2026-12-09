@@ -173,6 +173,14 @@ jobs:
           key: libnode-${{ hashFiles('scripts/android-node.js') }}
       - run: npm run android:node
         if: steps.key.outputs.missing != 'true'
+      # PRoot for Linux on the phone (termux/proot + talloc, built with the NDK): kept between runs.
+      - uses: actions/cache@v5
+        if: steps.key.outputs.missing != 'true'
+        with:
+          path: android/app/linux
+          key: proot-${{ hashFiles('scripts/android-linux.mjs') }}
+      - run: node scripts/android-linux.mjs
+        if: steps.key.outputs.missing != 'true'
       - name: Build the APK
         if: steps.key.outputs.missing != 'true'
         working-directory: android
@@ -183,7 +191,7 @@ jobs:
         if: steps.key.outputs.missing != 'true'
         run: |
           apk=$(ls android/app/build/outputs/apk/release/*.apk)
-          for f in lib/arm64-v8a/libnode.so lib/arm64-v8a/libnodehost.so lib/arm64-v8a/libtrackerpty.so lib/arm64-v8a/libc++_shared.so assets/nodejs/mobile/node/main.cjs assets/nodejs/electron/main.cjs assets/nodejs/node_modules/ssh2/package.json assets/public/index.html assets/public/vendor/ocr/eng.traineddata assets/public/vendor/ocr/spa.traineddata; do
+          for f in lib/arm64-v8a/libnode.so lib/arm64-v8a/libnodehost.so lib/arm64-v8a/libtrackerpty.so lib/arm64-v8a/libc++_shared.so lib/arm64-v8a/libproot.so lib/arm64-v8a/libproot-loader.so assets/nodejs/mobile/node/main.cjs assets/nodejs/electron/main.cjs assets/nodejs/node_modules/ssh2/package.json assets/public/index.html assets/public/vendor/ocr/eng.traineddata assets/public/vendor/ocr/spa.traineddata; do
             unzip -l "$apk" "$f" > /dev/null || { echo "::error::$f is missing from the APK"; exit 1; }
           done
           ls -l "$apk"

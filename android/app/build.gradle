@@ -41,7 +41,8 @@ android {
         cmake { path 'src/main/cpp/CMakeLists.txt' }
     }
     sourceSets {
-        main { jniLibs.srcDirs = ['libnode/bin'] }
+        // libnode (scripts/android-node.js) and PRoot for Linux on the phone (scripts/android-linux.mjs).
+        main { jniLibs.srcDirs = ['libnode/bin', 'linux/bin'] }
     }
     packaging {
         jniLibs {

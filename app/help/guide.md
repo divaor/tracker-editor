@@ -957,6 +957,19 @@ Terminals in the Android app and on touch screens work like a terminal app made 
 - **One terminal at a time**: on a phone, the terminal panel does not show under a Terminals tab. Use the tab's own **+** for another terminal.
 - Turn the keys row off in **Settings → Editor → Keys row for terminals on touch screens**.
 
+### Linux in a terminal: Python, pip, git… (the Android app, Windows)
+
+The phone's own shell has few programs. **Linux** gives the Android app a Linux system of its own, Alpine Linux, with its package manager `apk` to add what you need, as Acode and Termux do:
+
+- **Install it**: the terminal's **+** → **Linux (Alpine)…**, **Linux terminal** in the command palette, or **Settings → Editor → Linux on this phone**. It downloads about 4 MB from alpinelinux.org, checked against the copy Tinta expects before anything is used, and takes about 9 MB in the app. Then a Linux terminal opens.
+- **Add programs** with `apk`: `apk add python3 py3-pip git` (Python with pip is about 60 MB more), `apk add nodejs npm`, `apk search <word>` finds more. Install Python packages in a venv: `python3 -m venv ~/hf && . ~/hf/bin/activate && pip install huggingface_hub`, then `hf download <model>` (or `python -c "from huggingface_hub import snapshot_download; snapshot_download('…')"`).
+- **Your phone's files** are in `/sdcard` (and `/storage`), as in Folders; a Linux terminal opened from a folder there starts in it. Linux's own files (`/root`, what `apk` installs) stay in the app.
+- **New Linux terminals**: once installed, **Alpine Linux** is one of the shells in the terminal's **+**; **Settings → Editor → Shell for new terminals** can make it the usual one.
+- **What it is**: Alpine's programs run through PRoot, which shows them their own system and a root user without the phone's root: nothing outside the app changes, and `root` there cannot do more than the app can. Programs that need the kernel's own features (Docker, mounting disks, low ports below 1024) do not work. Alpine uses musl rather than glibc: most pip packages have wheels for it, a few large ones (PyTorch) do not.
+- **Remove it**: **Settings → Editor → Linux on this phone → Remove…** takes it and everything installed in it away (your phone's files stay).
+
+**On a computer**: **Linux terminal** in the command palette opens a WSL distribution's terminal on Windows (and offers to install WSL, `wsl --install -d Debian`, when there is none; Windows asks for permission and may want a restart), and this computer's own terminal on Linux. macOS runs Python, pip and most Linux tools itself (with Homebrew for more); for a whole Linux system there, use Docker Desktop or OrbStack and **File → Open a Docker container**.
+
 ### Bringing terminals back: hidden, closed, after a restart (desktop and the Android app)
 
 Hiding the panel (`` Ctrl+` `` or ⌄) never ends a shell, and terminals you close or lose to a restart can be opened again where they were:

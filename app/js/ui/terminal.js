@@ -211,8 +211,16 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
   const [zone, setZone] = useState(null); // 'left' | 'right' while a tab is held over the screens
   const [ratio, setRatio] = useState(() => getSettings().terminalSplit || 0.5);
   const [shells, setShells] = useState([]); // this computer's ({ id, label, kind }), for New terminal
+  // The Android app's Linux (installed: one of the shells; not yet: offered to install).
+  const [linux, setLinux] = useState(null);
   useEffect(() => {
-    localShells().then(setShells);
+    const look = () => {
+      localShells().then(setShells);
+      window.desktop?.linux?.status().then(setLinux, () => {});
+    };
+    look();
+    window.addEventListener('linux:changed', look);
+    return () => window.removeEventListener('linux:changed', look);
   }, []);
   const list = terminals(host);
   const current = activeTerminal(host);
@@ -266,6 +274,13 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
           ...[chosen, ...shells.filter((sh) => sh !== chosen)].map((sh) => ({ key: `sh-${sh.id}`, label: sh.label, icon: 'disk', hint: sh === chosen ? 'The usual one (Settings)' : undefined, run: () => open('local', actions.localTerminalDir(), { shell: sh.id }) })),
         ]
       : [{ label: KINDS.disk.label, icon: 'disk', hint: actions.localTerminalDir() || 'Your home folder', run: here }]),
+    linux?.available && !linux.installed && {
+      key: 'linux',
+      label: 'Linux (Alpine)…',
+      icon: 'terminal',
+      hint: 'A Linux system in the app: about 4 MB to download, then apk add python3 py3-pip git…',
+      run: () => actions.installLinux(),
+    },
     window.desktop?.terminal?.admin && {
       key: 'admin',
       label: 'As administrator',

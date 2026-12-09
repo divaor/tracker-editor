@@ -760,8 +760,82 @@ const clampInt = (n, min, max, fallback) => (Number.isFinite(Number(n)) ? Math.m
 let wslDistros = null;
 const shellsHere = async () => {
   if (process.platform === 'win32') wslDistros ??= localShell.listWslDistros();
-  return localShell.listShells({ distros: process.platform === 'win32' ? await wslDistros : [] });
+  const list = localShell.listShells({ distros: process.platform === 'win32' ? await wslDistros : [] });
+  // The Android app's Linux, once installed (phoneLinux.cjs): a shell like the others.
+  const linux = linuxHere();
+  if (linux.installed) list.push({ id: 'linux', label: linux.installed.label, kind: 'posix' });
+  return list;
 };
+
+// ---- Linux on the phone (the Android app; electron/phoneLinux.cjs) ----
+// PRoot is among the app's native libraries (scripts/android-linux.mjs); the system it runs is
+// downloaded into the app's own folder when asked for. The page names a system from the list
+// and nothing else: no address, file or program.
+const phoneLinux = require('./phoneLinux.cjs');
+const linuxBase = () => path.join(app.getPath('userData'), 'linux');
+function linuxHere() {
+  const dir = globalThis.__trackerAndroid?.config?.nativeLibDir ?? '';
+  const proot = dir ? path.join(dir, 'libproot.so') : '';
+  const loader = dir ? path.join(dir, 'libproot-loader.so') : '';
+  const available = Boolean(proot && fs.existsSync(proot) && fs.existsSync(loader));
+  return { available, proot, loader, installed: available ? phoneLinux.installed(linuxBase()) : null, arch: phoneLinux.archOf() };
+}
+function openLinuxShell({ cols, rows, cwd }) {
+  const here = linuxHere();
+  const cmd = phoneLinux.shellCommand(linuxBase(), { proot: here.proot, loader: here.loader, tmp: path.join(linuxBase(), '.proot-tmp'), cwd, hostEnv: localShell.shellEnv() });
+  const proc = localShell.spawnPty(cmd.file, cmd.args, { name: 'xterm-256color', cols, rows, cwd: cmd.cwd, env: cmd.env });
+  return localShell.ptyStream(proc, { shell: 'posix', profile: 'linux', label: cmd.info.label });
+}
+let linuxJob = null; // { controller }
+ipcMain.handle('linux:status', guard(() => {
+  const here = linuxHere();
+  const offered = Object.values(phoneLinux.DISTROS)
+    .filter((d) => d.files[here.arch])
+    .map((d) => ({ id: d.id, label: d.label, version: d.version, download: d.files[here.arch].size }));
+  const size = here.installed ? phoneLinux.treeSize(path.join(linuxBase(), here.installed.id)) : 0;
+  return { available: here.available, installed: here.installed ? { ...here.installed, size } : null, offered, busy: Boolean(linuxJob) };
+}));
+ipcMain.handle('linux:install', guard(async (event, id) => {
+  const here = linuxHere();
+  if (!here.available) throw new Error('Linux comes with the Android app.');
+  if (linuxJob) throw new Error('Linux is being installed already.');
+  const distro = phoneLinux.DISTROS[String(id)];
+  if (!distro) throw new Error('That Linux system is not offered.');
+  const sender = event.sender;
+  const controller = new AbortController();
+  linuxJob = { controller };
+  let last = 0;
+  try {
+    return await phoneLinux.install(linuxBase(), {
+      id: distro.id,
+      arch: here.arch,
+      signal: controller.signal,
+      onProgress: (p) => {
+        const now = Date.now();
+        if (now - last < 200 && p.done !== p.total) return;
+        last = now;
+        if (!sender.isDestroyed()) sender.send('linux:progress', p);
+      },
+    });
+  } finally {
+    linuxJob = null;
+  }
+}));
+ipcMain.handle('linux:stop', guard(() => {
+  linuxJob?.controller.abort();
+  return true;
+}));
+ipcMain.handle('linux:remove', guard(async () => {
+  if (linuxJob) throw new Error('Wait for the install to end, or stop it.');
+  // Its terminals end first: their programs run from those files.
+  for (const [id, t] of terminals) {
+    if (t.stream.profile === 'linux') {
+      t.stream.close();
+      terminals.delete(id);
+    }
+  }
+  return phoneLinux.remove(linuxBase());
+}));
 ipcMain.handle('term:shells', guard(async () => (await shellsHere()).map(({ id, label, kind }) => ({ id, label, kind }))));
 // ---- Terminals as administrator (elevate.cjs adminTerminalOf) ----
 // What the page types into a new terminal to elevate it, or that Windows opens an elevated window.
@@ -1045,7 +1119,9 @@ ipcMain.handle('term:open', guard(async (event, connId, opts = {}) => {
   // This computer's: the shell named (an id from term:shells), started so it says its folder.
   const shell = typeof opts.shell === 'string' ? opts.shell.slice(0, 80) : '';
   const stream =
-    connId === 'local'
+    connId === 'local' && shell === 'linux' && linuxHere().installed
+      ? openLinuxShell({ cols, rows, cwd })
+      : connId === 'local'
       ? localShell.openLocalShell({ cols, rows, cwd, shell, hooksDir: path.join(app.getPath('userData'), 'shell-integration'), distros: process.platform === 'win32' && wslDistros ? await wslDistros : [], env: cliTerminalEnv() })
       : await remote.openShell(String(connId), { cols, rows, cwd, keep: typeof opts.keep === 'string' ? opts.keep.slice(0, 40) : '' });
   const id = crypto.randomBytes(6).toString('hex');

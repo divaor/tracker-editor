@@ -491,6 +491,48 @@ try {
     check('…and extracted into a new folder', got.folder === `${base}/arc-out` && adb('shell', `cat ${base}/arc-out/arc-src/sub/a.txt`).trim() === 'from the phone', got);
   });
 
+  // Linux on the phone (0.63, electron/phoneLinux.cjs): PRoot among the app's native libraries,
+  // Alpine for arm64 downloaded, checked and unpacked by the app's Node.js, a Linux shell, then
+  // removed. This emulator is x86_64 running the app's arm64 code translated, and translated
+  // programs cannot trace each other (PRoot's way), so the shell's result is shown, not judged,
+  // there; CI's phone-linux job runs the shell, apk and pip on a Linux machine.
+  await part('Linux on the phone', async () => {
+    const abi = adb('shell', 'getprop', 'ro.product.cpu.abi').trim();
+    const got = await page.evaluate(async () => {
+      const L = window.desktop.linux;
+      const t = window.desktop.terminal;
+      const out = { phases: [] };
+      try {
+        out.before = await L.status();
+        const off = L.onProgress((p) => out.phases.push(p.phase));
+        out.info = await Promise.race([L.install('alpine'), new Promise((_, no) => setTimeout(() => no(new Error('not installed in 4 minutes')), 240_000))]);
+        off();
+        out.after = await L.status();
+        out.shells = (await t.shells()).map((s) => s.id);
+        const events = [];
+        const offs = [t.onData(({ id, data }) => events.push({ id, data })), t.onExit(({ id, code }) => events.push({ id, exit: code ?? 0 }))];
+        const opened = await t.open('local', { cols: 100, rows: 30, cwd: '/storage/emulated/0/Download', shell: 'linux' });
+        await new Promise((r) => setTimeout(r, 4000));
+        t.input(opened.id, 'cat /etc/alpine-release; id -u; pwd\r');
+        await new Promise((r) => setTimeout(r, 4000));
+        out.shell = events.filter((e) => e.id === opened.id).map((e) => e.data ?? `[exit ${e.exit}]`).join('');
+        t.close(opened.id);
+        offs.forEach((o) => o?.());
+        out.removed = await L.remove();
+        out.end = await L.status();
+      } catch (err) {
+        out.error = err.message;
+      }
+      return out;
+    });
+    check('PRoot is among the app’s native libraries', got.before?.available === true, got.before);
+    check('Alpine downloaded, checked and unpacked by the phone’s Node.js', !got.error && got.info?.version && got.after?.installed?.size > 5e6 && got.phases.includes('unpack'), { error: got.error, info: got.info, size: got.after?.installed?.size, phases: [...new Set(got.phases)] });
+    check('…a shell of the terminal’s', got.shells?.includes('linux'), got.shells);
+    const ran = got.info && got.shell?.includes(got.info.version);
+    check(`…its shell runs${abi === 'x86_64' ? ' (shown only: arm64 translated on this emulator)' : ''}`, ran || abi === 'x86_64', { abi, shell: got.shell?.slice(-600) });
+    check('…and is removed', got.removed === true && !got.end?.installed, got.end);
+  });
+
   // The screen as Android shows it (a page screenshot fails on some older WebViews).
   screencap('app.png');
   check('no page errors', errors.length === 0, errors.join(' | '));

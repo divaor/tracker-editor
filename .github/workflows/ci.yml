@@ -37,6 +37,29 @@ jobs:
           node-version: 18
       - run: node --version && npm run test:phone-node
 
+  # Linux on the phone, the whole way on a Linux machine: PRoot built from the app's pins for it
+  # (scripts/android-linux.mjs --host), Alpine installed by electron/phoneLinux.cjs as the app does,
+  # its shell in a terminal, apk (Python, pip, git), a venv with huggingface_hub and a file from
+  # Hugging Face (scripts/phone-linux-check.mjs). The Android build cross-compiles the same sources.
+  phone-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - uses: actions/cache@v5
+        with:
+          path: .cache/proot
+          key: proot-host-${{ hashFiles('scripts/android-linux.mjs') }}
+      - run: node scripts/android-linux.mjs --host --out out/proot-host
+      - run: node scripts/phone-linux-check.mjs out/proot-host
+        timeout-minutes: 30
+
   # The debugger with the real adapters (test/dap-real.test.js): debugpy (and pytest) from PyPI
   # and the pinned js-debug (electron/dap.cjs JS_DEBUG_VERSION) from its GitHub release, the way
   # the editor's Set up dialog has the person install them. Breakpoints in a .py and a .js file,
