@@ -169,7 +169,7 @@ var literal = regexp.MustCompile(`V '([A-Za-z0-9+/=]*)'`)
 func TestUACPathsOnlyAsBase64(t *testing.T) {
 	old := runUAC
 	t.Cleanup(func() { runUAC = old })
-	target := filepath.Join(t.TempDir(), "hosts'; Remove-Item C:\\ -Recurse; '")
+	target := filepath.Join(t.TempDir(), "hosts'; Remove-Item -Recurse nope; '")
 	var script string
 	runUAC = func(program, elevated string) (int, string) {
 		script = psDecode(t, elevated)

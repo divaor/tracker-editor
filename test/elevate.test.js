@@ -33,7 +33,7 @@ test('how each system asks', () => {
   assert.equal(elevate.elevationWords(null), '');
 });
 
-test('Linux: pkexec runs a fixed sh script; the file is written in place from stdin', async () => {
+test('Linux: pkexec runs a fixed sh script; the file is written in place from stdin', { skip: process.platform === 'win32' && 'sh and these names are not Windows’' }, async () => {
   const dir = tmp();
   const file = path.join(dir, "it's a \"file\" $(touch nope)");
   fs.writeFileSync(file, 'old text that is longer');
@@ -70,7 +70,7 @@ test('Linux: the dialog dismissed, a wrong password, no pkexec', async () => {
   assert.match((await elevate.writeElevated({ ...base, findProgram: () => null, run: async () => assert.fail('nothing runs') })).error, /pkexec/);
 });
 
-test('macOS: osascript gets the paths and the prompt as arguments, the bytes from a private file', async () => {
+test('macOS: osascript gets the paths and the prompt as arguments, the bytes from a private file', { skip: process.platform === 'win32' && 'a name with quotes is not Windows’' }, async () => {
   const dir = tmp();
   const file = path.join(dir, 'hosts " & do shell script "touch nope');
   fs.writeFileSync(file, 'old');
