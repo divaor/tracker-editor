@@ -24,6 +24,8 @@ const repo = path.resolve(here, '..');
 export const TALLOC = { version: '2.5.0', url: 'https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz', sha256: '912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007' };
 export const PROOT = { repo: 'https://github.com/termux/proot', tag: 'v5.1.107.104', commit: 'c0b2d098469a64a88c0a7e240b1a1dc252988cdb', version: '5.1.107.104' };
 const API = 24; // the app's minSdkVersion
+// Headers PRoot's sources use without including (Bionic's do not bring them along).
+const PATCHES = [['extension/ashmem_memfd/ashmem_memfd.c', 'string.h']];
 
 // Termux's answers to talloc's configure checks for Android (packages/libtalloc/build.sh).
 const CROSS_ANSWERS = `Checking uname sysname type: "Linux"
@@ -141,13 +143,20 @@ function buildProot(tc, talloc, source) {
   fs.rmSync(work, { recursive: true, force: true });
   fs.cpSync(source, work, { recursive: true, filter: (p) => !p.includes(`${path.sep}.git`) });
   const src = path.join(work, 'src');
+  // Newer NDKs' clang refuses a function used without its header (memset, strcmp here): it is given.
+  for (const [file, header] of PATCHES) {
+    const p = path.join(src, file);
+    const text = fs.readFileSync(p, 'utf8');
+    if (!text.includes(`#include <${header}>`)) fs.writeFileSync(p, `#include <${header}>\n${text}`);
+  }
   run('make', [
     '-j4',
     `CC=${tc.cc}`,
     `STRIP=${tc.strip}`,
     `OBJCOPY=${tc.objcopy}`,
     `OBJDUMP=${tc.objdump}`,
-    `CPPFLAGS=-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -I. -I${talloc.include} -DARG_MAX=131072 -DVERSION="${PROOT.version}"`,
+    // Any other function used without its header: a warning (in the log), not the end of the build.
+    `CPPFLAGS=-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -I. -I${talloc.include} -DARG_MAX=131072 -DVERSION="${PROOT.version}" -Wno-error=implicit-function-declaration`,
     `LDFLAGS=-L${talloc.lib} -ltalloc -Wl,-z,noexecstack`,
     // The loader stays a file of its own (PROOT_LOADER names it at run time); no 32-bit one.
     'PROOT_UNBUNDLE_LOADER=/proot-loader-is-named-by-PROOT_LOADER',
@@ -161,7 +170,7 @@ function buildProot(tc, talloc, source) {
 async function main() {
   // The app's build (android/app/linux, kept between CI runs): done already when it was built from these pins.
   const stamp = value('--out') || host ? null : path.join(repo, 'android', 'app', 'linux', 'built.json');
-  const pins = JSON.stringify({ proot: PROOT, talloc: TALLOC, api: API });
+  const pins = JSON.stringify({ proot: PROOT, talloc: TALLOC, api: API, patches: PATCHES });
   if (stamp && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === pins && ['libproot.so', 'libproot-loader.so'].every((n) => fs.existsSync(path.join(out, n)))) {
     console.log(`PRoot ${PROOT.version} is built already (${out})`);
     return;
