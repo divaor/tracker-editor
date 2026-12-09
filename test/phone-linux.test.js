@@ -14,6 +14,8 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const linux = require('../electron/phoneLinux.cjs');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'phone-linux-'));
+// The Android app's (a Linux): Unix modes and links, which Windows has otherwise.
+const unix = { skip: process.platform === 'win32' && 'Linux on the phone runs on Android' };
 
 // A tar archive written here: entries { name, type ('0' file, '5' folder, '2' link, '1' hard link,
 // 'x' pax, 'L' GNU long name, '3' device), body, link, mode }.
@@ -55,7 +57,7 @@ const gz = (dir, buf, name = 'a.tar.gz') => {
   return f;
 };
 
-test('files, folders, links, hard links (copied), modes, long names', async () => {
+test('files, folders, links, hard links (copied), modes, long names', unix, async () => {
   const dir = tmp();
   const long = `usr/share/${'x'.repeat(120)}/file.txt`;
   const f = gz(dir, tar([
@@ -88,7 +90,7 @@ test('files, folders, links, hard links (copied), modes, long names', async () =
   assert.ok(stats.files >= 5 && stats.links === 1 && stats.skipped === 1, JSON.stringify(stats));
 });
 
-test('nothing is written outside: .., absolute names, links that lead out', async () => {
+test('nothing is written outside: .., absolute names, links that lead out', unix, async () => {
   const dir = tmp();
   const outside = path.join(dir, 'outside');
   fs.mkdirSync(outside);
@@ -122,7 +124,7 @@ test('nothing is written outside: .., absolute names, links that lead out', asyn
   assert.equal(fs.existsSync(path.join(root, 'hard')), false, 'a hard link to something not there is left out');
 });
 
-test('a damaged or cut archive is refused', async () => {
+test('a damaged or cut archive is refused', unix, async () => {
   const dir = tmp();
   const good = tar([{ name: 'a', body: 'x'.repeat(2000) }]);
   const bad = Buffer.from(good);
@@ -148,7 +150,7 @@ function fakeSystem(dir) {
   return { file, catalog: { alpine: { ...linux.DISTROS.alpine, files: { arm64: { url: 'https://example.invalid/x.tar.gz', size: fs.statSync(file).size, sha256 } } } } };
 }
 
-test('install: checked, unpacked beside, moved into place, prepared; remove takes it all', async () => {
+test('install: checked, unpacked beside, moved into place, prepared; remove takes it all', unix, async () => {
   const dir = tmp();
   const base = path.join(dir, 'linux');
   const { file, catalog } = fakeSystem(dir);
@@ -173,7 +175,7 @@ test('install: checked, unpacked beside, moved into place, prepared; remove take
   assert.equal(await linux.remove(base), false);
 });
 
-test('install refuses a file that is not the one pinned, a processor not offered, an archive that is no system', async () => {
+test('install refuses a file that is not the one pinned, a processor not offered, an archive that is no system', unix, async () => {
   const dir = tmp();
   const base = path.join(dir, 'linux');
   const { file, catalog } = fakeSystem(dir);
@@ -227,7 +229,7 @@ test('download: redirects to https followed, size and SHA-256 checked, http refu
   await assert.rejects(linux.download('http://a.example/x', path.join(dir, 'k'), { get }), /Only https/);
 });
 
-test("PRoot's command: the system as root, the phone's storage bound, a folder there kept, /proc stand-ins where needed", async () => {
+test("PRoot's command: the system as root, the phone's storage bound, a folder there kept, /proc stand-ins where needed", unix, async () => {
   const dir = tmp();
   const base = path.join(dir, 'linux');
   const { file, catalog } = fakeSystem(dir);
