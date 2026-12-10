@@ -85,6 +85,7 @@ const mergeTracker = (theirs, ours) => {
  */
 export async function switchStorage(to, patch = {}) {
   await syncNow();
+  known = null;
   const before = await dataClient();
   const settings = { ...getSettings(), ...patch, storage: to };
   const after = await dataClient(settings);
@@ -126,16 +127,29 @@ async function tidyLocal(client) {
   await client.prune();
 }
 
+// Documents that could not be downloaded (sha → when): tried again after RETRY_DOC_MS, not every
+// round (0.63.1: each one was asked for again once a minute).
+const failedDocs = new Map();
+const RETRY_DOC_MS = 30 * 60 * 1000;
+
 /** Downloads the tracker documents this device has no copy of yet, so they open offline and can be searched. */
 async function downloadDocs(client) {
-  const missing = store.docs().filter((d) => d.sha && !store.hasDocText(d.sha) && d.size <= MAX_DOC_BYTES);
+  const now = Date.now();
+  const missing = store.docs().filter((d) => d.sha && !store.hasDocText(d.sha) && d.size <= MAX_DOC_BYTES && !(now - (failedDocs.get(d.sha) ?? -Infinity) < RETRY_DOC_MS));
+  if (!missing.length) return;
   const got = [];
   for (let i = 0; i < missing.length && !stopped; i += 4) {
-    const batch = await Promise.all(missing.slice(i, i + 4).map((d) => client.getBlobText(d.sha).then((text) => [d.sha, text], () => null)));
+    const batch = await Promise.all(missing.slice(i, i + 4).map((d) => client.getBlobText(d.sha).then((text) => [d.sha, text], () => (failedDocs.set(d.sha, Date.now()), null))));
     got.push(...batch.filter(Boolean));
   }
   if (!stopped) store.cacheDocTexts(got);
 }
+
+// What the last round ended with (sync.js `known`: the branch head, the shas of the index and
+// tracker.json), for the place it synced with. In memory only: the first round after a start reads
+// everything, so a cache saved halfway can never be taken for what the repository holds.
+let known = null;
+const placeOf = (settings, local) => (local ? 'local' : `${settings.owner}/${settings.repo}#${settings.branch || ''}#${settings.trackerPath || ''}`);
 
 async function run() {
   const settings = getSettings();
@@ -154,6 +168,7 @@ async function run() {
   const device = settings.device || 'unknown device';
   const client = local ? localRepo() : syncClient(settings, token);
   const branch = local ? '' : settings.branch;
+  const where = placeOf(settings, local);
   try {
     const result = await syncOnce({
       client,
@@ -166,8 +181,10 @@ async function run() {
       device,
       encode: encodeFor,
       decode: decodeFor,
+      known: known?.where === where ? known : null,
     });
     store.applySynced(result, snap);
+    known = result.synced ? { ...result.synced, where } : null;
     // Encrypted files here and no vault yet: it is in the data repo.
     if (!vaultState().exists && store.all().some((f) => f.encrypted && !f.deleted)) await fetchVault(client, branch).catch((err) => console.warn('Could not read the vault', err));
     await downloadDocs(client).catch((err) => console.warn('Could not download tracker documents', err));
@@ -176,6 +193,7 @@ async function run() {
     for (const fn of resultListeners) fn(result);
     return result;
   } catch (err) {
+    known = null;
     console.warn('Sync failed', err);
     set({ phase: 'error', error: err?.message ?? String(err) });
     return null;
@@ -220,6 +238,8 @@ export function onSyncResult(fn) {
 
 export function startSync() {
   store.subscribe((reason) => {
+    // The files here were emptied (or replaced): the next round reads everything again.
+    if (reason === 'reset') known = null;
     if (reason === 'local') requestSync();
     if (reason === 'text') requestSync(TEXT_DELAY);
     if (reason === 'local' || reason === 'text' || reason === 'remote') set({});

@@ -114,7 +114,10 @@ const persist = {
   repo: (ms) => later('repoTabs', () => kvSet('repoTabs', [...repoTabs.values()]), ms),
   disk: (ms) => later('diskTabs', () => kvSet('diskTabs', savedDiskTabs()), ms),
   compares: (ms) => later('compares', () => kvSet('compares', [...compares.values()]), ms),
-  rest: () => later('rest', () => Promise.all([kvSet('projects', projects), kvSet('trackerItems', trackerItems), kvSet('trackerOps', trackerOps), kvSet('meta', meta)])),
+  // The tracker's projects and items (megabytes) apart from the small ones, so a sync round that
+  // changed nothing there does not write them again (0.63.1: every round did, once a minute).
+  tracker: () => later('tracker', () => Promise.all([kvSet('projects', projects), kvSet('trackerItems', trackerItems)])),
+  rest: () => later('rest', () => Promise.all([kvSet('trackerOps', trackerOps), kvSet('meta', meta)])),
   docs: () => later('docTexts', () => kvSet('docTexts', [...docTexts])),
 };
 
@@ -318,9 +321,10 @@ export const store = {
   cachedDocText: (sha) => docTexts.get(sha) ?? null,
   /** Keeps downloaded document texts ([sha, text] pairs), dropping versions no document uses any more. */
   cacheDocTexts(entries) {
-    for (const [sha, text] of entries) docTexts.set(sha, text);
+    let changedAny = false;
+    for (const [sha, text] of entries) if (docTexts.get(sha) !== text) (docTexts.set(sha, text), (changedAny = true));
     const used = new Set(store.docs().map((d) => d.sha));
-    for (const sha of [...docTexts.keys()]) if (!used.has(sha)) docTexts.delete(sha);
+    for (const sha of [...docTexts.keys()]) if (!used.has(sha)) (docTexts.delete(sha), (changedAny = true));
     // Open, unedited tabs of documents that changed elsewhere show the new version.
     const refreshed = [];
     for (const doc of store.docs()) {
@@ -330,7 +334,9 @@ export const store = {
       refreshed.push({ path: doc.path, text: docTexts.get(doc.sha) });
     }
     if (refreshed.length) persist.repo();
-    persist.docs();
+    // Nothing new, dropped or refreshed: nothing to write or show (each sync round calls this).
+    if (!changedAny && !refreshed.length) return;
+    if (changedAny) persist.docs();
     emit('docs', { refreshed });
   },
   // Unsynced: edited text (dirty), changed name/project/tags or deleted (pending).
@@ -752,46 +758,57 @@ export const store = {
     };
   },
 
-  /** Applies a sync result; edits made while it ran stay unsynced (and win). */
+  /**
+   * Applies a sync result; edits made while it ran stay unsynced (and win). `files`, `projects` and
+   * `trackerItems` null: nothing new there, ours stay (sync.js `known`, kept by syncManager.js). Only what changed is saved,
+   * and a round that changed nothing is not announced (0.63.1: each round saved the tracker's
+   * megabytes and drew the whole window again, once a minute).
+   */
   applySynced(result, snap) {
     const remoteTexts = [];
-    const next = new Map();
-    for (const r of result.files) {
-      const local = files.get(r.id);
-      let rec = r;
-      // Metadata edited here while the sync ran is newer: keep it.
-      if (local && local.updatedAt > r.updatedAt) rec = { ...r, ...Object.fromEntries(META_FIELDS.map((k) => [k, local[k]])), pending: true };
-      const current = texts.get(r.id) ?? sealed.get(r.id);
-      if (snap.texts.has(r.id)) {
-        // Uploaded; typed more since? Then it is still unsynced.
-        if (current !== snap.texts.get(r.id)) rec = { ...rec, dirty: true, modifiedAt: local.modifiedAt, modifiedBy: local.modifiedBy };
-      } else if (result.texts.has(r.id)) {
-        if (local?.dirty) {
-          // Edited here during the sync: keep ours; the next round keeps both.
-          rec = { ...rec, dirty: true, baseSha: local.baseSha };
-        } else {
-          putText(r.id, result.texts.get(r.id), rec.encrypted);
-          persist.text(r.id);
-          remoteTexts.push(r.id);
+    let closed = false;
+    if (result.files) {
+      const next = new Map();
+      for (const r of result.files) {
+        const local = files.get(r.id);
+        let rec = r;
+        // Metadata edited here while the sync ran is newer: keep it.
+        if (local && local.updatedAt > r.updatedAt) rec = { ...r, ...Object.fromEntries(META_FIELDS.map((k) => [k, local[k]])), pending: true };
+        const current = texts.get(r.id) ?? sealed.get(r.id);
+        if (snap.texts.has(r.id)) {
+          // Uploaded; typed more since? Then it is still unsynced.
+          if (current !== snap.texts.get(r.id)) rec = { ...rec, dirty: true, modifiedAt: local.modifiedAt, modifiedBy: local.modifiedBy };
+        } else if (result.texts.has(r.id)) {
+          if (local?.dirty) {
+            // Edited here during the sync: keep ours; the next round keeps both.
+            rec = { ...rec, dirty: true, baseSha: local.baseSha };
+          } else {
+            putText(r.id, result.texts.get(r.id), rec.encrypted);
+            persist.text(r.id);
+            remoteTexts.push(r.id);
+          }
+        } else if (local?.dirty) {
+          rec = { ...rec, dirty: true };
         }
-      } else if (local?.dirty) {
-        rec = { ...rec, dirty: true };
-      }
-      if (rec.deleted) {
-        if (texts.has(r.id) || sealed.has(r.id)) {
-          keepInTrash(r.id, texts.get(r.id) ?? sealed.get(r.id));
-          texts.delete(r.id);
-          sealed.delete(r.id);
-          persist.text(r.id);
+        if (rec.deleted) {
+          if (texts.has(r.id) || sealed.has(r.id)) {
+            keepInTrash(r.id, texts.get(r.id) ?? sealed.get(r.id));
+            texts.delete(r.id);
+            sealed.delete(r.id);
+            persist.text(r.id);
+          }
+          if (session.open.includes(fileKey(r.id))) {
+            store.close(fileKey(r.id), { silent: true });
+            closed = true;
+          }
         }
-        if (session.open.includes(fileKey(r.id))) store.close(fileKey(r.id), { silent: true });
+        next.set(r.id, rec);
       }
-      next.set(r.id, rec);
+      // Files created here while the sync ran (the others missing were pruned).
+      for (const [id, f] of files) if (!next.has(id) && !snap.ids?.has(id)) next.set(id, f);
+      forgetTrash([...trashed].filter((id) => !next.get(id)?.deleted));
+      files = next;
     }
-    // Files created here while the sync ran (the others missing were pruned).
-    for (const [id, f] of files) if (!next.has(id) && !snap.ids?.has(id)) next.set(id, f);
-    forgetTrash([...trashed].filter((id) => !next.get(id)?.deleted));
-    files = next;
 
     for (const res of result.repoResults ?? []) {
       const tab = repoTabs.get(res.path);
@@ -800,15 +817,19 @@ export const store = {
       if (res.conflict) repoTabs.set(res.path, { ...tab, text: res.text, baseSha: res.sha, dirty: false });
       else repoTabs.set(res.path, { ...tab, baseSha: res.sha, dirty: tab.text !== sent });
     }
+    const trackerChanged = Boolean((result.projects && result.projects !== projects) || (result.trackerItems && result.trackerItems !== trackerItems));
     projects = result.projects ?? projects;
     trackerItems = result.trackerItems ?? trackerItems;
+    const opsBefore = trackerOps.length;
     trackerOps = trackerOps.filter((o) => !snap.ops.includes(o.id));
     meta = { ...meta, lastSyncAt: nowIso() };
-    persist.files();
-    persist.repo();
-    persist.session();
+    if (result.files) persist.files();
+    if (result.repoResults?.length) persist.repo();
+    if (closed) persist.session();
+    if (trackerChanged) persist.tracker();
     persist.rest();
-    emit('remote', { texts: remoteTexts, conflicts: result.conflicts ?? [], repo: result.repoResults ?? [] });
+    const news = result.files || trackerChanged || remoteTexts.length || result.repoResults?.length || result.conflicts?.length || trackerOps.length !== opsBefore;
+    if (news) emit('remote', { texts: remoteTexts, conflicts: result.conflicts ?? [], repo: result.repoResults ?? [] });
   },
 
   clear() {
@@ -830,6 +851,7 @@ export const store = {
     persist.files();
     persist.repo();
     persist.session();
+    persist.tracker();
     persist.rest();
     changed('reset');
   },

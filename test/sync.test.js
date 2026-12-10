@@ -45,7 +45,7 @@ function device(name, client) {
     async sync(extra = {}) {
       const dirty = new Map(state.files.filter((f) => f.dirty).map((f) => [f.id, state.texts.get(f.id) ?? '']));
       const result = await syncOnce({ client, files: state.files, texts: dirty, device: name, now: tick, ...extra });
-      state.files = result.files;
+      if (result.files) state.files = result.files;
       for (const [id, text] of result.texts) state.texts.set(id, text);
       for (const f of state.files) if (f.deleted) state.texts.delete(f.id);
       return result;
@@ -325,4 +325,85 @@ test('encrypted files: ciphertext in the repo, plaintext on the devices', async 
   b.edit(id, b.text(id));
   await b.sync(hooks);
   assert.equal(github.read(contentPath(b.byName('secret.md'))), 'plan v2 from the phone\n');
+});
+
+// 0.63.1: a round with nothing to send read and parsed editor/index.json and the whole
+// tracker.json every time (megabytes, once a minute). `known` (the last round's `synced`) skips it.
+test('a round with nothing to send stops at a branch that has not moved', async () => {
+  const { github, client } = setup();
+  github.commit({ 'tracker.json': serializeDocument([createItem({ title: 'An item' })]) });
+  const pc = device('Work PC', client);
+  pc.create('notes.md', 'hello');
+  const first = await pc.sync();
+  assert.equal(first.synced.commit, first.commit, 'the head it ended at: its own commit');
+  assert.equal(first.synced.index, null, 'it wrote the index: not known by its sha');
+  assert.ok(first.synced.tracker, 'tracker.json was read, not written');
+  const before = github.requests.length;
+  const second = await pc.sync({ known: first.synced });
+  const asked = github.requests.slice(before).map((r) => r.path);
+  assert.ok(!asked.some((p) => p.includes('/contents/') || p.includes('/blobs/') || p.includes('/commits/')), `nothing downloaded: ${asked.join(', ')}`);
+  assert.ok(asked.length <= 2, 'the default branch and its head only');
+  assert.equal(second.files, null);
+  assert.equal(second.trackerItems, null);
+  assert.equal(second.projects, null);
+  assert.equal(second.commit, null);
+  assert.deepEqual(second.synced, first.synced);
+  assert.deepEqual(pc.live(), ['notes.md'], 'the files stay as they were');
+});
+
+test('only tracker.json changed elsewhere: the files stay, tracker.json is read once', async () => {
+  const { github, client } = setup();
+  github.commit({ 'tracker.json': serializeDocument([createItem({ title: 'Before' })]) });
+  const pc = device('Work PC', client);
+  pc.create('notes.md', 'hello');
+  await pc.sync();
+  const full = await pc.sync();
+  github.commit({ 'tracker.json': serializeDocument([createItem({ title: 'After' })]) }, 'Tracker: sync');
+  const changed = await syncOnce({ client, files: pc.state.files, device: 'Work PC', now: tick, known: full.synced });
+  assert.equal(changed.files, null, 'the index did not change: the files stay');
+  assert.deepEqual(changed.trackerItems.map((i) => i.title), ['After']);
+  assert.notEqual(changed.synced.tracker, full.synced.tracker);
+  assert.equal(changed.synced.index, full.synced.index);
+  // A commit that touched neither (an attachment): nothing parsed, tracker.json not downloaded.
+  github.commit({ 'files/p/note.md': 'attached' });
+  const before = github.requests.length;
+  const quiet = await syncOnce({ client, files: pc.state.files, device: 'Work PC', now: tick, known: changed.synced });
+  assert.equal(quiet.files, null);
+  assert.equal(quiet.trackerItems, null);
+  const blobs = github.requests.slice(before).filter((r) => r.path.includes('/blobs/'));
+  assert.equal(blobs.length, 0);
+});
+
+test('known is not trusted with something to send, and an unchanged tracker.json is kept on a full round', async () => {
+  const { github, client } = setup();
+  github.commit({ 'tracker.json': serializeDocument([createItem({ title: 'Kept' })]) });
+  const pc = device('Work PC', client);
+  const id = pc.create('notes.md', 'one');
+  await pc.sync();
+  const full = await pc.sync();
+  pc.edit(id, 'two');
+  const sent = await pc.sync({ known: full.synced });
+  assert.ok(sent.commit, 'the edit was committed');
+  assert.equal(github.read(contentPath(pc.byName('notes.md'))), 'two');
+  assert.equal(sent.trackerItems, null, 'tracker.json unchanged: not parsed again');
+  assert.equal(sent.synced.tracker, full.synced.tracker);
+  assert.equal(sent.synced.commit, sent.commit);
+  // Another device added a file: the index changed, so the round merges it in.
+  const phone = device('Phone', client);
+  await phone.sync();
+  phone.create('phone.md', 'from the phone');
+  await phone.sync();
+  const after = await syncOnce({ client, files: pc.state.files, device: 'Work PC', now: tick, known: sent.synced });
+  assert.ok(after.files.some((f) => f.name === 'phone.md'));
+  assert.equal(after.trackerItems, null);
+});
+
+test('getFile with unlessSha does not download a file that is still that version', async () => {
+  const { github, client } = setup();
+  github.commit({ 'big.json': 'x'.repeat(5000) });
+  const file = await client.getFile('big.json');
+  const same = await client.getFile('big.json', undefined, { unlessSha: file.sha });
+  assert.deepEqual(same, { sha: file.sha, text: null, unchanged: true });
+  const other = await client.getFile('big.json', undefined, { unlessSha: 'f'.repeat(40) });
+  assert.equal(other.text, 'x'.repeat(5000));
 });

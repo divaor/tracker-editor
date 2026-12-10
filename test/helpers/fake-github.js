@@ -151,7 +151,9 @@ export function createFakeGitHub({ owner = 'me', repo = 'data', defaultBranch = 
           }
           return entries.size ? reply(200, [...entries.values()]) : reply(404, { message: 'Not Found' });
         }
-        return reply(200, { type: 'file', path, sha, size: Buffer.byteLength(blobs.get(sha)), content: Buffer.from(blobs.get(sha)).toString('base64') });
+        // As GitHub: a file over 1 MB comes without its content (the blob API has it).
+        const size = Buffer.byteLength(blobs.get(sha));
+        return reply(200, { type: 'file', path, sha, size, ...(size > 1024 * 1024 ? { content: '', encoding: 'none' } : { content: Buffer.from(blobs.get(sha)).toString('base64'), encoding: 'base64' }) });
       }
       if (method === 'PUT') {
         const branch = body.branch ?? defaultBranch;

@@ -83,6 +83,7 @@ import { clampFont, DEFAULT_FONT, pinchFont, stepFont } from './textSize.js';
 import { keyboardState } from './editKeys.js';
 import { draggedPaths, draggedTab, dropped, isOwnDrop } from './dragOut.js';
 import { dataClient, getSyncState, movedTo, onSyncResult, onSyncState, syncNow } from './syncManager.js';
+import { setCursor as reportCursor, useCursor } from './cursorState.js';
 import { isTextAttachment, matchesScope, projectKey, projectList } from './tracker-model.js';
 import { AssistantPanel } from './ui/assistant.js';
 import { dismissToast, Toasts, toast } from './ui/components.js';
@@ -1903,6 +1904,27 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
 // Suggestions as you type: "server|model" → whether its /completions works (fill in the middle).
 const fillsMiddle = new Map();
 
+// Parts that show the cursor follow it themselves (cursorState.js), so a key or a click draws only them.
+
+/** The status bar, with the cursor's place when `showCursor`. */
+function CursorStatusBar({ showCursor, ...props }) {
+  const cursor = useCursor();
+  return html`<${StatusBar} ...${props} cursor=${showCursor ? cursor : null} />`;
+}
+
+/** The outline, marking the entry the cursor is in. */
+function CursorOutline(props) {
+  const line = useCursor((c) => c?.line ?? null);
+  return html`<${OutlinePanel} ...${props} cursorLine=${line ?? undefined} />`;
+}
+
+/** The model panel, saying what it is asked about: the selection, else the whole file. */
+function AssistWithScope({ fileName, ...props }) {
+  const selected = useCursor((c) => c?.selected ?? 0);
+  const scope = selected ? `Selection · ${selected.toLocaleString()} character${selected === 1 ? '' : 's'}` : `Whole file · ${fileName}`;
+  return html`<${AssistPanel} ...${props} scope=${scope} />`;
+}
+
 /** The folder a path is in: "/w/a.py" → "/w", "/a.py" → "/", "C:\\a.py" → "C:\\". */
 function parentDir(p) {
   const at = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
@@ -1923,7 +1945,9 @@ export function App() {
   const [searchSeed, setSearchSeed] = useState(null); // what Find in files starts with
   const [dialog, setDialog] = useState(null);
   const [sidebar, setSidebar] = useState(() => !isNarrow());
-  const [cursor, setCursor] = useState(null);
+  // The cursor is not App state (cursorState.js): only its tab and its conflicts count here.
+  const cursorKey = useCursor((c) => c?.key ?? null);
+  const cursorConflicts = useCursor((c) => c?.conflicts ?? 0);
   // Touch screens: typing with the keyboard up (the edit bar instead of the status bar), and the
   // menu a tap on a line number opens ({ key, x, top, bottom }).
   const [editing, setEditing] = useState(false);
@@ -2062,12 +2086,22 @@ export function App() {
     return block.count ? block : null;
   };
 
-  // Re-render on store changes; typing only updates the unsynced markers, so throttle that.
+  // Re-render on store changes. Typing changes only the unsaved markers (and the file list's
+  // times): a tab that becomes unsaved, or saved again by undoing, is drawn soon; otherwise the
+  // window is drawn once typing pauses, not every 400 ms while it goes on (0.63.1).
   useEffect(() => {
-    let timer = null;
+    let soon = null;
+    let paused = null;
+    const dirtyNow = new Map();
     return store.subscribe((reason, detail) => {
       if (reason === 'text' || (reason === 'disk' && detail?.text)) {
-        if (!timer) timer = setTimeout(() => ((timer = null), rerender()), 400);
+        const key = detail?.id ? fileKey(detail.id) : detail?.path ? (reason === 'disk' ? diskKey(detail.path) : repoKey(detail.path)) : null;
+        const dirty = Boolean(detail?.id ? store.get(detail.id)?.dirty : reason === 'disk' ? store.diskTab(detail.path)?.dirty : store.repoTab(detail?.path)?.dirty);
+        const flipped = !key || dirtyNow.get(key) !== dirty;
+        if (key) dirtyNow.set(key, dirty);
+        clearTimeout(paused);
+        paused = setTimeout(() => ((paused = null), rerender()), 1200);
+        if (flipped && !soon) soon = setTimeout(() => ((soon = null), rerender()), 150);
         return;
       }
       if (reason === 'remote') {
@@ -2310,7 +2344,7 @@ export function App() {
           if (guess) actions.patch(k.id, { language: guess });
         }
       },
-      onCursor: setCursor,
+      onCursor: reportCursor,
       onProblems(key, list, language, { server = false } = {}) {
         const checked = server || language === 'JSON' || SYNTAX_LANGUAGES.has(language) || list.some((p) => p.source === 'Git');
         setProblems((all) => {
@@ -3838,7 +3872,7 @@ export function App() {
     await locks.lock(key);
     // Nothing of its text stays on screen: its problems, the cursor's place, a comparison, menus, reading aloud.
     setProblems((all) => (all[key] ? (({ [key]: _gone, ...rest }) => rest)(all) : all));
-    setCursor((c) => (c?.key === key ? null : c));
+    reportCursor((c) => (c?.key === key ? null : c));
     setCompare((c) => (c?.key === key ? null : c));
     setTextMenu((m) => (m?.key === key ? null : m));
     setLineMenu((m) => (m?.key === key ? null : m));
@@ -4027,7 +4061,7 @@ export function App() {
   const lockWas = useRef({ active: activeKey, cursor: null });
   useEffect(() => {
     const was = lockWas.current;
-    const now = { active: activeKey, cursor: cursor?.key ?? null };
+    const now = { active: activeKey, cursor: cursorKey };
     lockWas.current = now;
     const left = [];
     if (was.active && was.active !== now.active) left.push(was.active);
@@ -4035,7 +4069,7 @@ export function App() {
     if (was.cursor && now.cursor && was.cursor !== now.cursor) left.push(was.cursor);
     for (const l of left) for (const key of locks.due({ left: l })) actions.lockNow(key, { quiet: true });
     locks.touch(activeKey);
-  }, [activeKey, cursor?.key]);
+  }, [activeKey, cursorKey]);
   useEffect(() => {
     const touch = () => locks.touch(store.session.active);
     const tick = () => {
@@ -4349,7 +4383,6 @@ export function App() {
     toast('Opening Claude. The question is on the clipboard too: paste it if it is not there.', { timeout: 8000 });
   };
   const modelReady = Boolean(settings.llm.enabled && settings.llm.chatModel);
-  const assistScope = cursor?.selected ? `Selection · ${cursor.selected.toLocaleString()} character${cursor.selected === 1 ? '' : 's'}` : `Whole file · ${activeName}`;
 
   // Dictation (voice notes): the tab being dictated into; switching tabs stops it.
   const [dictating, setDictating] = useState(null);
@@ -4447,11 +4480,11 @@ export function App() {
   }, []);
   // A tab with conflict blocks shows: its bars learn what Git is doing; the last block gone offers Mark resolved.
   useEffect(() => {
-    if (cursor?.key && cursor.conflicts > 0) actions.lookUpConflicts(cursor.key);
-  }, [cursor?.key, cursor?.conflicts > 0, settings.llm]);
+    if (cursorKey && cursorConflicts > 0) actions.lookUpConflicts(cursorKey);
+  }, [cursorKey, cursorConflicts > 0, settings.llm]);
   useEffect(() => {
-    if (cursor?.key) actions.conflictsCounted(cursor.key, cursor.conflicts ?? 0);
-  }, [cursor?.key, cursor?.conflicts]);
+    if (cursorKey) actions.conflictsCounted(cursorKey, cursorConflicts);
+  }, [cursorKey, cursorConflicts]);
   actions.askFind = async (asked) => {
     const question = questionOf(asked);
     if (!question) return;
@@ -6718,7 +6751,7 @@ export function App() {
         <div class="editor-area ${showPreview ? 'split' : ''} ${showPreview && previewFull ? 'preview-full' : ''} ${shownPanes.length ? 'panes-split' : ''} ${compare ? 'comparing' : ''} ${settings.whereFrame && activeKey ? 'framed' : ''}"
           data-kind=${kindOfKey(activeKey) ?? undefined} ref=${areaEl} style=${{ '--split': `${((settings.splitRatio || 0.5) * 100).toFixed(2)}%` }} onDragOver=${overArea}>
           <div class="editor-host ${paneDrop === 0 ? 'drop-here' : ''}" ref=${editorEl} style=${shownPanes.length ? { flex: `${paneShares[0]} 1 0px` } : undefined} ...${shownPanes.length || tabOver ? paneDropProps(0) : {}} />
-          ${assist && !gitAssist && !filesAssist && ((activeKey && !activeCompare) || assistStart) && view === 'editor' && !compare && !textGone && html`<${AssistPanel} key=${`${activeKey}:${assistStart?.id ?? 0}`} scope=${assistScope} start=${assistStart} hasFile=${Boolean(activeKey) && !activeEncrypted} chatKey=${activeKey && !activeEncrypted && !activeCompare ? activeKey : null} actions=${actions} onClose=${() => (setAssist(false), setAssistStart(null), hostRef.current?.focus())} />`}
+          ${assist && !gitAssist && !filesAssist && ((activeKey && !activeCompare) || assistStart) && view === 'editor' && !compare && !textGone && html`<${AssistWithScope} key=${`${activeKey}:${assistStart?.id ?? 0}`} fileName=${activeName} start=${assistStart} hasFile=${Boolean(activeKey) && !activeEncrypted} chatKey=${activeKey && !activeEncrypted && !activeCompare ? activeKey : null} actions=${actions} onClose=${() => (setAssist(false), setAssistStart(null), hostRef.current?.focus())} />`}
           ${gitAssist && view === 'editor' && html`<${GitAssist} key=${gitAssist.id} dir=${gitAssist.dir} start=${gitAssist.start} actions=${actions} onClose=${() => (setGitAssist(null), hostRef.current?.focus())} />`}
           ${filesAssist && !gitAssist && view === 'editor' && html`<${FilesAssist} key=${filesAssist.id} target=${filesAssist.target} start=${filesAssist.start} actions=${actions} onClose=${() => (setFilesAssist(null), hostRef.current?.focus())} />`}
           ${!assist && !gitAssist && !filesAssist && modelReady && settings.assistBubble && activeKey && !activeCompare && !compare && !textGone && !activeEncrypted && !docShown && !diagramShown && !typingJob && html`<${AssistBubble} onOpen=${() => setAssist(true)} />`}
@@ -6771,7 +6804,7 @@ export function App() {
           ? html`<${TerminalKeys} host=${keysShown} actions=${actions} />`
           : editing && activeKey && !textGone && !compare && !activeCompare && hostRef.current
           ? html`<${EditBar} host=${hostRef.current} actions=${actions} save=${activeDisk ? 'Save' : isLocal(settings) ? null : 'Sync'} />`
-          : html`<${StatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} cursor=${activeKey && !docShown && !diagramShown && !activeCompare && !lockShown ? cursor : null} language=${languageName} diagram=${diagramShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup}
+          : html`<${CursorStatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} showCursor=${Boolean(activeKey && !docShown && !diagramShown && !activeCompare && !lockShown)} language=${languageName} diagram=${diagramShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup}
           terminalsTab=${activeTerminalsTab() ? { size: terminalFontSize(), usual: TERMINAL_FONT, min: MIN_TERMINAL_FONT, max: MAX_TERMINAL_FONT } : null} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
           problems=${settings.problems !== false && activeKey ? problems[activeKey] : null} problemsOpen=${panel === 'problems'}
           lsp=${activeKey && settings.languageServers !== false ? lspRef.current?.statusOf(activeKey) : null} lspOpen=${panel === 'servers'}
@@ -6794,8 +6827,8 @@ export function App() {
       target=${{ key: activeKey, kind: activeFile ? 'file' : 'repo', id: activeFile?.id, path: activeRepo?.path, name: activeName, dirty: activeFile?.dirty || activeRepo?.dirty }}
       actions=${actions} onClose=${() => setPanel(null)} />`}
     ${panel === 'outline' && activeKey && (activeFile || activeRepo || activeDisk) && !textGone &&
-    html`<${OutlinePanel} name=${activeName} text=${activeText()} language=${languageName} fileId=${activeFile?.id}
-      cursorLine=${cursor?.line} actions=${actions} onClose=${() => setPanel(null)} />`}
+    html`<${CursorOutline} name=${activeName} text=${activeText()} language=${languageName} fileId=${activeFile?.id}
+      actions=${actions} onClose=${() => setPanel(null)} />`}
     ${panel === 'assistant' && html`<${AssistantPanel} key=${`${assistantFound?.at ?? 0}:${libraryChat?.at ?? 0}`} files=${scoped} docs=${scopedDocs} activeFile=${activeFile} activeRepo=${activeRepo} asked=${assistantFound} resume=${libraryChat?.id ?? null} settings=${settings} actions=${actions} onClose=${() => (setPanel(null), setLibraryChat(null))} />`}
     ${panel === 'ask' && html`<${AskPanel} key=${askRun?.id} run=${askRun} actions=${actions} onClose=${() => (actions.stopAskFind(), setPanel(null))} />`}
 

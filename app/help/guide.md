@@ -113,6 +113,8 @@ The app keeps its own data, apart from the web app in the phone's browser: to ha
 
 Everything on this computer is copied to the repo first, so nothing is lost; a repo that already has data from other devices is merged (the newest edit of each item wins; files from both stay). The tracker on this computer then offers to follow. The editor uses the tracker's repo, token and projects; its own files go to `editor/` in that repo. **Stop syncing with GitHub and keep everything on this computer…** goes back (the repo keeps its copy).
 
+While it syncs by itself (every minute, a moment after you type, and when you come back to the window), a round with nothing new costs one small request: the editor downloads the tracker's data again only when it changed, and your typing is never held up by it. **My files** shows the first 150 files and documents and more as you scroll down, so a long list stays quick.
+
 On an iPhone, apps added to the home screen each keep their own storage: the editor and the tracker work together there in Safari, or through GitHub.
 
 ---

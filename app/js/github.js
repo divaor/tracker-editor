@@ -121,7 +121,6 @@ export function createGitHubClient({
       return (tree?.tree ?? []).filter((e) => e.type === 'blob').map((e) => ({ path: e.path, sha: e.sha }));
     },
 
-    /** { sha, text } of a file at a ref (branch or commit), or null when it does not exist. */
     /** Commits that touched `path` (a file or a folder), newest first: [{ sha, message, date }]. */
     async listCommits({ path: filePath, branch, perPage = 50 }) {
       const list = await request('GET', `${repoPath}/commits`, { query: { path: filePath, sha: branch || undefined, per_page: perPage } });
@@ -140,7 +139,13 @@ export function createGitHubClient({
       return Array.isArray(data) ? data.map((e) => ({ name: e.name, path: e.path, sha: e.sha, type: e.type })) : null;
     },
 
-    async getFile(filePath, ref) {
+    /**
+     * { sha, text } of a file at a ref (branch or commit), or null when it does not exist.
+     * `unlessSha`: the version this device has; while the file is still that version it is not
+     * downloaded ({ sha, text: null, unchanged: true }): a file over 1 MB comes in a second request,
+     * which is skipped (as Rumbo's since 2.7.1).
+     */
+    async getFile(filePath, ref, { unlessSha = '' } = {}) {
       let data;
       try {
         data = await request('GET', `${repoPath}/contents/${encodePath(filePath)}`, { query: { ref } });
@@ -149,6 +154,7 @@ export function createGitHubClient({
         throw err;
       }
       if (Array.isArray(data) || data?.type !== 'file') throw new GitHubError(`“${filePath}” is a folder, not a file.`, 400);
+      if (unlessSha && data.sha === unlessSha) return { sha: data.sha, text: null, unchanged: true };
       let content = data.content;
       // Files over 1 MB come back without inline content; the blob API has them.
       if (!content && data.size > 0) content = (await request('GET', `${repoPath}/git/blobs/${data.sha}`)).content;

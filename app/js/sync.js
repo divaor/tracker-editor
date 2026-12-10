@@ -40,7 +40,7 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
-/** Branch head { branch, commit, tree }; creates the branch from the default one when missing. */
+/** Branch head { branch, commit }; creates the branch from the default one when missing. */
 async function resolveHead(client, branch) {
   const repo = branch ? null : await client.getRepo();
   const name = branch || repo.default_branch;
@@ -52,8 +52,11 @@ async function resolveHead(client, branch) {
       commit = base;
     }
   }
-  return commit ? { branch: name, commit, tree: await client.getCommitTree(commit) } : { branch: name, commit: null };
+  return { branch: name, commit: commit ?? null };
 }
+
+/** Nothing to send and, as far as `known` says, nothing new to take: the store keeps what it has. */
+const keepAll = (synced, extra = {}) => ({ files: null, texts: new Map(), conflicts: [], repoResults: [], projects: null, trackerItems: null, commit: null, counts: { added: 0, updated: 0, renamed: 0, deleted: 0, conflicts: 0 }, synced, ...extra });
 
 function commitMessage(device, counts) {
   const parts = [];
@@ -77,6 +80,17 @@ function commitMessage(device, counts) {
  * @param encode    optional async (file, text) => what to store in the repo for
  *                  it (the ciphertext of an encrypted file); decode the reverse,
  *                  for texts downloaded. Both get the merged record.
+ * @param known     what the last round ended with ({ commit, index, tracker }:
+ *                  the branch head and the blob shas of editor/index.json and
+ *                  tracker.json, null where it wrote them). With nothing to send,
+ *                  a branch still at `commit` ends the round there, an unchanged
+ *                  index leaves the files as they are, and an unchanged
+ *                  tracker.json is not downloaded or parsed: `files`, `projects`
+ *                  and `trackerItems` are null for "keep yours" (0.63.1: every
+ *                  round read and parsed both files, megabytes, once a minute).
+ *
+ * Returns { files, texts, conflicts, repoResults, projects, trackerItems,
+ * commit, counts, synced } (`synced`: the next round's `known`).
  */
 export async function syncOnce({
   client,
@@ -91,7 +105,10 @@ export async function syncOnce({
   maxAttempts = 4,
   encode = async (_file, text) => text,
   decode = async (_file, text) => text,
+  known = null,
 }) {
+  // Nothing here to send: what the last round saw may still be all there is.
+  const idle = texts.size === 0 && repoEdits.length === 0 && !trackerChange && files.every((f) => !f.dirty && !f.pending);
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let head = await resolveHead(client, branch);
@@ -100,8 +117,17 @@ export async function syncOnce({
       await client.putFile(INDEX_PATH, { text: serializeIndex([]), branch: branch || undefined, message: `Editor: start (from ${device})` });
       head = await resolveHead(client, branch);
     }
+    if (idle && known?.commit && head.commit === known.commit) return keepAll(known);
     const stamp = now();
-    const indexFile = await client.getFile(INDEX_PATH, head.commit);
+    const sameIndex = idle && known?.index ? { unlessSha: known.index } : undefined;
+    const indexFile = await client.getFile(INDEX_PATH, head.commit, sameIndex);
+    if (sameIndex && indexFile?.sha === known.index) {
+      // Only tracker.json may have changed (or files elsewhere in the repo).
+      const trackerFile = trackerPath ? await client.getFile(trackerPath, head.commit, known.tracker ? { unlessSha: known.tracker } : undefined) : null;
+      const unchanged = trackerFile ? Boolean(known.tracker) && trackerFile.sha === known.tracker : !trackerPath || !known.tracker;
+      const trackerDoc = unchanged ? null : trackerFile ? parseData(trackerFile.text) : { items: [], projects: [] };
+      return keepAll({ commit: head.commit, index: indexFile.sha, tracker: trackerFile?.sha ?? null }, trackerDoc ? { projects: trackerDoc.projects, trackerItems: trackerDoc.items } : {});
+    }
     const remote = indexFile ? parseIndex(indexFile.text) : { files: [], extra: {} };
     const remoteById = new Map(remote.files.map((f) => [f.id, f]));
     const localById = new Map(files.map((f) => [f.id, f]));
@@ -204,10 +230,13 @@ export async function syncOnce({
       repoResults.push({ path: edit.path, sha });
     }
 
-    // tracker.json: read for its projects; written only when something changes it.
-    const trackerFile = trackerPath ? await client.getFile(trackerPath, head.commit) : null;
-    let trackerDoc = trackerFile ? parseData(trackerFile.text) : { items: [], projects: [], extra: {} };
-    if (trackerPath && (trackerChange || trackerFiles.size)) {
+    // tracker.json: read for its projects; written only when something changes it. Not
+    // downloaded or parsed while it is the version the last round saw and nothing changes it.
+    const writesTracker = Boolean(trackerPath && (trackerChange || trackerFiles.size));
+    const trackerFile = trackerPath ? await client.getFile(trackerPath, head.commit, !writesTracker && known?.tracker ? { unlessSha: known.tracker } : undefined) : null;
+    const trackerKept = Boolean(!writesTracker && trackerFile && known?.tracker && trackerFile.sha === known.tracker);
+    let trackerDoc = trackerKept ? null : trackerFile ? parseData(trackerFile.text) : { items: [], projects: [], extra: {} };
+    if (writesTracker) {
       let next = { items: trackerDoc.items, projects: trackerDoc.projects };
       if (trackerFiles.size) {
         next.items = next.items.map((item) =>
@@ -227,11 +256,12 @@ export async function syncOnce({
 
     // No index yet and nothing to put in it: nothing to write.
     const indexText = serializeIndex(merged, remote.extra);
-    if (indexFile ? indexText !== indexFile.text : merged.length > 0) put({ path: INDEX_PATH, content: indexText });
+    const writesIndex = indexFile ? indexText !== indexFile.text : merged.length > 0;
+    if (writesIndex) put({ path: INDEX_PATH, content: indexText });
 
     let commit = null;
     if (changes.size) {
-      const tree = await client.createTree(head.tree, [...changes.values()]);
+      const tree = await client.createTree(await client.getCommitTree(head.commit), [...changes.values()]);
       commit = await client.createCommit(commitMessage(device, counts), tree, [head.commit]);
       try {
         await client.updateBranch(head.branch, commit);
@@ -251,10 +281,12 @@ export async function syncOnce({
       texts: newTexts,
       conflicts,
       repoResults,
-      projects: trackerDoc.projects,
-      trackerItems: trackerDoc.items,
+      projects: trackerDoc?.projects ?? null,
+      trackerItems: trackerDoc?.items ?? null,
       commit,
       counts,
+      // What the next round may skip: the files this one wrote are not known by their shas.
+      synced: { commit: commit ?? head.commit, index: writesIndex ? null : (indexFile?.sha ?? null), tracker: counts.tracker ? null : (trackerFile?.sha ?? null) },
     };
   }
   throw lastError;

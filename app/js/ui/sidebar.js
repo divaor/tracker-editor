@@ -1,4 +1,4 @@
-import { html, useRef, useState } from '../../vendor/preact-htm.js';
+import { Component, html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { timeAgo } from '../format.js';
 import { isLocal, saveSettings } from '../settings.js';
 import { fileKey, repoKey, store } from '../store.js';
@@ -81,8 +81,6 @@ function FileSidebar({ files, docs, projects, settings, activeKey, actions }) {
     });
   const tags = tagCounts(rows);
   const trashCount = store.trash().length;
-  let lastProject = null;
-
   return html`<aside class="sidebar" aria-label="Files">
     <div class="sidebar-top">
       <${ModeSwitch} mode="files" />
@@ -101,35 +99,12 @@ function FileSidebar({ files, docs, projects, settings, activeKey, actions }) {
       </div>`}
       <${Segmented} small options=${SORTS} value=${sort} onChange=${setSort} label="Sort files" />
     </div>
-    <div class="file-list">
-      ${shown.map((f) => {
-        const project = byKey.get(projectKey(f.project));
-        const header = sort === 'project' && f.project !== lastProject;
-        lastProject = f.project;
-        return html`
-          ${header && html`<div class="file-group" key=${`g-${f.project}`}>${f.project ? html`<span class="project-dot" style=${{ '--pc': project?.color }} />${f.project}` : 'No project'}</div>`}
-          <button type="button" key=${f.key} class="file-row ${activeKey === f.key ? 'active' : ''}" onClick=${() => actions.openFile(f.id)}
-            title=${f.item ? `${f.name} · from the tracker: ${f.item}` : f.name}>
-            <span class="file-row-main">
-              <${FileIcon} name=${f.name} language=${f.language} size=${16} plain=${settings.fileIcons === false} />
-              <span class="file-name">${f.encrypted && html`<${Icon} name="lock" size=${12} />`}${f.snippet && html`<${Icon} name="snippet" size=${12} />`}${f.name}</span>
-              ${f.unsynced && !isLocal() && html`<span class="tab-dot" title="Not synced yet" />`}
-            </span>
-            ${f.item && html`<span class="file-item"><${Icon} name="doc" size=${13} /><span>${f.item}</span></span>`}
-            <span class="file-meta">
-              ${f.project && sort !== 'project' && html`<span class="mini-project"><span class="project-dot" style=${{ '--pc': project?.color }} />${f.project}</span>`}
-              ${f.tags.slice(0, 3).map((t) => html`<span class="mini-tag" key=${t}>#${t}</span>`)}
-              <span class="spacer" />
-              <span class="muted">${timeAgo(f.modifiedAt)}</span>
-            </span>
-          </button>
-        `;
-      })}
+    <${FileList} rows=${shown} sort=${sort} byKey=${byKey} plain=${settings.fileIcons === false} activeKey=${activeKey} actions=${actions} resetKey=${`${q}|${tag}|${sort}|${settings.projectScope.join(',')}`}>
       ${!shown.length &&
       html`<p class="muted small empty-list">${rows.length ? 'No files match.' : 'No files here yet.'}${
         settings.projectScope.length ? html` <button type="button" class="btn link" onClick=${() => saveSettings({ projectScope: [] })}>Show all projects</button>` : ''
       }</p>`}
-    </div>
+    <//>
     <div class="sidebar-foot">
       <button type="button" class="btn sm" onClick=${() => actions.newFile()}><${Icon} name="plus" size=${15} />New</button>
       <button type="button" class="btn sm" aria-label="New locked file" title="New file locked with a password: asked for every time it opens" onClick=${() => actions.newLockedFile()}><${Icon} name="lock" size=${15} /></button>
@@ -140,4 +115,74 @@ function FileSidebar({ files, docs, projects, settings, activeKey, actions }) {
     </div>
     <${SidebarResize} />
   </aside>`;
+}
+
+// The list draws ROWS_AT_ONCE rows, and more as it is scrolled near its end; each row draws
+// again only when something it shows changed. Until 0.63.1 every note and tracker document was a
+// row in the page (thousands, tens of thousands of elements), all drawn again on each change.
+const ROWS_AT_ONCE = 150;
+
+function FileList({ rows, sort, byKey, plain, activeKey, actions, resetKey, children }) {
+  const [limit, setLimit] = useState(ROWS_AT_ONCE);
+  const list = useRef(null);
+  const end = useRef(null);
+  const reset = useRef(resetKey);
+  // Another filter, tag, sort or scope: from the top again (scrolled there too, or the end of
+  // the shorter list would be in sight and draw more at once).
+  if (reset.current !== resetKey) {
+    reset.current = resetKey;
+    if (limit !== ROWS_AT_ONCE) setLimit(ROWS_AT_ONCE);
+    if (list.current) list.current.scrollTop = 0;
+  }
+  const more = rows.length > limit;
+  useEffect(() => {
+    if (!more || !end.current || typeof IntersectionObserver !== 'function') return;
+    // A new observer after each step: it says at once whether the end is still near (a fast scroll).
+    const watch = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && setLimit((n) => n + ROWS_AT_ONCE), { root: list.current, rootMargin: '0px 0px 800px 0px' });
+    watch.observe(end.current);
+    return () => watch.disconnect();
+  }, [more, limit]);
+  let lastProject = null;
+  return html`<div class="file-list" ref=${list}>
+    ${rows.slice(0, limit).map((f) => {
+      const project = f.project ? byKey.get(projectKey(f.project)) : null;
+      const header = sort === 'project' && f.project !== lastProject;
+      lastProject = f.project;
+      return html`
+        ${header && html`<div class="file-group" key=${`g-${f.project}`}>${f.project ? html`<span class="project-dot" style=${{ '--pc': project?.color }} />${f.project}` : 'No project'}</div>`}
+        <${FileRow} key=${f.key} id=${f.id} name=${f.name} language=${f.language} encrypted=${f.encrypted} snippet=${f.snippet} unsynced=${Boolean(f.unsynced) && !isLocal()} item=${f.item}
+          project=${sort !== 'project' ? f.project : ''} color=${project?.color} tags=${f.tags} ago=${timeAgo(f.modifiedAt)} active=${activeKey === f.key} plain=${plain} actions=${actions} />
+      `;
+    })}
+    ${more && html`<div class="file-list-more" ref=${end} aria-hidden="true">${(rows.length - limit).toLocaleString()} more…</div>`}
+    ${children}
+  </div>`;
+}
+
+const sameTags = (a, b) => a === b || (a.length === b.length && a.every((t, i) => t === b[i]));
+
+/** One file or tracker document; drawn again only when what it shows changed. */
+class FileRow extends Component {
+  shouldComponentUpdate(next) {
+    const now = this.props;
+    for (const k in next) if (k !== 'tags' && next[k] !== now[k]) return true;
+    return !sameTags(now.tags, next.tags);
+  }
+
+  render({ id, name, language, encrypted, snippet, unsynced, item, project, color, tags, ago, active, plain, actions }) {
+    return html`<button type="button" class="file-row ${active ? 'active' : ''}" onClick=${() => actions.openFile(id)} title=${item ? `${name} · from the tracker: ${item}` : name}>
+      <span class="file-row-main">
+        <${FileIcon} name=${name} language=${language} size=${16} plain=${plain} />
+        <span class="file-name">${encrypted && html`<${Icon} name="lock" size=${12} />`}${snippet && html`<${Icon} name="snippet" size=${12} />`}${name}</span>
+        ${unsynced && html`<span class="tab-dot" title="Not synced yet" />`}
+      </span>
+      ${item && html`<span class="file-item"><${Icon} name="doc" size=${13} /><span>${item}</span></span>`}
+      <span class="file-meta">
+        ${project && html`<span class="mini-project"><span class="project-dot" style=${{ '--pc': color }} />${project}</span>`}
+        ${tags.slice(0, 3).map((t) => html`<span class="mini-tag" key=${t}>#${t}</span>`)}
+        <span class="spacer" />
+        <span class="muted">${ago}</span>
+      </span>
+    </button>`;
+  }
 }
