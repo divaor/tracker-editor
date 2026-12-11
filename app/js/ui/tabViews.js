@@ -85,7 +85,7 @@ export function TabViewMenu({ state, at, onClose, owner, actions, moving = null 
   ];
   return html`<div class="menu tab-views" role="dialog" aria-label=${moving ? 'Move the tab to a group' : 'Which tabs show'} ref=${ref} style=${{ left: `${pos.left}px`, top: `${pos.top}px` }}>
     ${moving && html`<div class="menu-heading">Move “${moving.name}” to</div>`}
-    <input class="view-filter" ref=${input} value=${query} placeholder=${moving ? 'Group…' : 'Show only… (type a name)'} aria-label="Group name" spellcheck="false"
+    <input class="view-filter" ref=${input} value=${query} placeholder=${moving ? 'Group…' : 'Show only… (type a name)'} aria-label="Group name" spellcheck=${false}
       onInput=${(e) => setQuery(e.currentTarget.value)}
       onKeyDown=${(e) => {
         // Enter: the first group found; with nothing typed, all tabs.

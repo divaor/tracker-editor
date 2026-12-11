@@ -109,7 +109,7 @@ export function PropertiesDialog({ path, actions, onClose }) {
           </div>
           <div class="perm-octal">
             <label><span class="muted small">As a number</span>
-              <input value=${octal} inputmode="numeric" maxlength="4" aria-label="Permissions as a number" spellcheck="false"
+              <input value=${octal} inputmode="numeric" maxlength="4" aria-label="Permissions as a number" spellcheck=${false}
                 onInput=${(e) => {
                   setOctal(e.currentTarget.value);
                   const parsed = parseMode(e.currentTarget.value);

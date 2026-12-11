@@ -420,6 +420,59 @@ public class TrackerNativePlugin extends Plugin {
         call.resolve();
     }
 
+    // A password copied from a vault or the generator (0.64): marked sensitive, so Android 13+
+    // leaves it out of the clipboard's preview and keyboards do not keep it, and taken off after
+    // `seconds` while the clipboard still holds it (or when it cannot be read: in the background).
+    private String secretClip = null;
+    private Runnable secretClear = null;
+    private final android.os.Handler secretHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    @PluginMethod
+    public void copySecret(PluginCall call) {
+        String text = call.getString("text", "");
+        int seconds = Math.max(0, Math.min(3600, call.getInt("seconds", 30)));
+        if (text == null || text.isEmpty()) {
+            call.reject("Nothing to copy");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = ClipData.newPlainText("Password", text);
+            android.os.PersistableBundle extras = new android.os.PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+            clip.getDescription().setExtras(extras);
+            clipboard.setPrimaryClip(clip);
+            secretClip = text;
+            if (secretClear != null) secretHandler.removeCallbacks(secretClear);
+            secretClear = this::clearSecretClip;
+            if (seconds > 0) secretHandler.postDelayed(secretClear, seconds * 1000L);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void clearSecret(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            clearSecretClip();
+            call.resolve();
+        });
+    }
+
+    private void clearSecretClip() {
+        if (secretClip == null) return;
+        String text = secretClip;
+        secretClip = null;
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData now = clipboard.getPrimaryClip();
+        // Something else copied since: left alone.
+        if (now != null && now.getItemCount() > 0) {
+            CharSequence held = now.getItemAt(0).getText();
+            if (held != null && !text.contentEquals(held)) return;
+        }
+        if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip();
+        else clipboard.setPrimaryClip(ClipData.newPlainText("", ""));
+    }
+
     /** Back with nothing left to close: the app goes to the background, as Home does. */
     @PluginMethod
     public void minimize(PluginCall call) {

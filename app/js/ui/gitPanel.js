@@ -563,7 +563,7 @@ export function BranchDialog({ dir, actions, onClose }) {
           if (!nameProblem) go({ op: 'switch', name: creating, create: true });
         }}>
           <label class="field"><span class="field-label">New branch, from ${current || 'here'} (your changes come along)</span>
-            <input value=${creating} placeholder="feature/login" spellcheck="false" autocomplete="off" onInput=${(e) => setCreating(e.currentTarget.value)} autofocus />
+            <input value=${creating} placeholder="feature/login" spellcheck=${false} autocomplete="off" onInput=${(e) => setCreating(e.currentTarget.value)} autofocus />
           </label>
           ${creating && nameProblem && html`<p class="small error-text">${nameProblem}</p>`}
           <span class="field-row"><button type="submit" class="btn primary sm" disabled=${busy || Boolean(nameProblem)}>Make it and switch</button><button type="button" class="btn ghost sm" onClick=${() => setCreating(null)}>Cancel</button></span>
@@ -639,7 +639,7 @@ export function GitInitDialog({ dir, actions, onClose }) {
       html`<p class="notice warn"><${Icon} name="alert" size=${15} /><span>${name} is inside the repository <strong>${baseName(inside)}</strong> <bdi>(${shownPath(inside)})</bdi>. A repository here is a second one for the same files, and ${baseName(inside)} may still follow them: usually you want its Git panel instead.
         <button type="button" class="btn ghost xs" onClick=${() => (onClose(), actions.toggleGit(inside))}>Open ${baseName(inside)}’s Git panel</button></span></p>`}
       <label class="field"><span class="field-label">The first branch’s name</span>
-        <input value=${branch} spellcheck="false" autocomplete="off" aria-invalid=${Boolean(nameProblem)} onInput=${(e) => setBranch(e.currentTarget.value)} autofocus />
+        <input value=${branch} spellcheck=${false} autocomplete="off" aria-invalid=${Boolean(nameProblem)} onInput=${(e) => setBranch(e.currentTarget.value)} autofocus />
       </label>
       ${nameProblem && html`<p class="small error-text">${nameProblem}</p>`}
       ${problem && html`<p class="notice error small" role="alert"><${Icon} name="alert" size=${14} /><span>${problem}</span></p>`}

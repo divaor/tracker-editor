@@ -725,6 +725,9 @@ function install() {
       // Send a log: the share sheet with the app's log (as from the icon's menu).
       sendLog: () => (flushLog(), call('sendLog')),
       shareText: (text, title = '') => call('shareText', { text, title }),
+      // A password (0.64): copied marked sensitive (Android 13+ keeps it out of the clipboard preview and keyboards' history), taken off after `seconds`.
+      copySecret: (text, seconds) => call('copySecret', { text, seconds }),
+      clearSecret: () => call('clearSecret'),
       openWith: (uri, mime = '') => call('openWith', { uri, mime }),
       info: () => call('info'),
       node: () => nodeInvoke('app:info'),

@@ -217,7 +217,7 @@ export function NameField({ initial, dir = false, label, onDone, onCancel }) {
     const name = input.current.value.trim();
     keep && name ? onDone(name) : onCancel();
   };
-  return html`<input ref=${input} class="folder-name-input" defaultValue=${initial} aria-label=${label} spellcheck="false"
+  return html`<input ref=${input} class="folder-name-input" defaultValue=${initial} aria-label=${label} spellcheck=${false}
     onKeyDown=${(e) => {
       e.stopPropagation();
       if (e.key === 'Enter') finish(true);
@@ -1395,6 +1395,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     { label: 'New folder', icon: 'folderPlus', hint: inIt ? undefined : 'Ctrl+Shift+N', run: () => (where ? (expandIn(where), setCreating({ kind: 'folder', name: 'New folder', in: where })) : startCreating('folder')) },
     { label: 'New draw.io diagram…', icon: 'diagram', hint: 'Named here, then edited as a diagram', run: () => (where && expandIn(where), startDiagram(where ?? undefined)) },
     { label: 'New locked file…', icon: 'lock', hint: 'Encrypted with a password, asked for every time it opens', run: () => actions.newLockedFile(where ?? workDir()) },
+    { label: 'New password vault…', icon: 'key', hint: 'Logins and codes in one file with its own master password', run: () => actions.newVault(where ?? workDir()) },
   ];
   const compareGroup = (d) => {
     const other = live.length === 2 && live.includes(d) ? live.find((x) => x !== d) : null;

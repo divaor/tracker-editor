@@ -122,6 +122,10 @@ export const DEFAULT_SETTINGS = {
   // (0 = never), and when the app goes away (`lockedWhenHidden`: the desktop's window:away, else the page hidden).
   lockedIdleMinutes: 10,
   lockedWhenHidden: true,
+  // Passwords (0.64; passwords.js): the generator's choices (never a password), and how long a
+  // copied password stays on the clipboard (0 = until something else is copied).
+  passwordGen: null,
+  passwordClearSeconds: 30,
   // Format document: 'server' (a language server's formatter first) or 'builtin' (Prettier and the editor's own first).
   formatter: 'server',
   // Tabs gathered by group (project, folder, notes) in the tab bar, each group foldable.

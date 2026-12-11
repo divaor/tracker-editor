@@ -495,7 +495,7 @@ export function GitHistoryTab({ id, record, actions }) {
             <button type="button" class="icon-btn xs" aria-label="Show the whole repository’s history" title="The whole repository’s history" onClick=${() => setRecord({ file: null, rel: null })}><${Icon} name="x" size=${12} /></button></span>`
         : html`<label class="ghist-path">
             <${Icon} name="folder" size=${14} />
-            <input type="text" value=${pathText} placeholder="Folder or file" aria-label="Only the commits that changed this folder or file (a path inside the repository)" spellcheck="false"
+            <input type="text" value=${pathText} placeholder="Folder or file" aria-label="Only the commits that changed this folder or file (a path inside the repository)" spellcheck=${false}
               onInput=${(e) => setPathText(e.currentTarget.value)} onKeyDown=${(e) => e.key === 'Enter' && applyPath()} onBlur=${applyPath} />
             <${ClearButton} value=${pathText} onClear=${() => (setPathText(''), setRecord({ folder: '' }))} label="Clear the path" />
           </label>`}
@@ -646,7 +646,7 @@ function NameDialog({ kind, commit, switchTo = false, onRun, onClose }) {
     <form class="ghist-name-form" onSubmit=${submit}>
       <p class="muted small">At “${commit.subject}” (${short}).</p>
       <label class="field"><span class="field-label">${kind === 'tag' ? 'Tag' : 'Branch'} name</span>
-        <input type="text" value=${name} spellcheck="false" autocomplete="off" placeholder=${kind === 'tag' ? 'v1.2.0' : 'feature/login'} onInput=${(e) => setName(e.currentTarget.value)} aria-invalid=${Boolean(problem)} />
+        <input type="text" value=${name} spellcheck=${false} autocomplete="off" placeholder=${kind === 'tag' ? 'v1.2.0' : 'feature/login'} onInput=${(e) => setName(e.currentTarget.value)} aria-invalid=${Boolean(problem)} />
       </label>
       ${problem && html`<p class="small error-text" role="alert">${problem}</p>`}
       ${kind === 'tag' &&

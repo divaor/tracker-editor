@@ -72,6 +72,7 @@ const TYPES = {
   npm: ['npm package', 'red', 'box'],
   lock: ['Lock file', 'gray', 'lock'],
   locked: ['Locked with a password', 'red', 'lock'],
+  vault: ['Password vault', 'green', 'key'],
   env: ['Environment (secrets)', 'yellow', 'key'],
   key: ['Key or certificate', 'yellow', 'key'],
   project: ['Project file', 'purple', 'gear'],
@@ -111,7 +112,7 @@ const EXTENSIONS = {
   sh: 'sh', bash: 'sh', zsh: 'sh', fish: 'sh', ksh: 'sh', command: 'sh', ps1: 'ps1', psm1: 'ps1', psd1: 'ps1', bat: 'bat', cmd: 'bat',
   graphql: 'graphql', gql: 'graphql', tf: 'tf', tfvars: 'tf', hcl: 'tf', proto: 'proto', diff: 'diff', patch: 'diff',
   dockerfile: 'docker', mk: 'make', mak: 'make', cmake: 'make',
-  lock: 'lock', env: 'env', locked: 'locked', drawio: 'drawio', dio: 'drawio',
+  lock: 'lock', env: 'env', locked: 'locked', vault: 'vault', drawio: 'drawio', dio: 'drawio',
   pem: 'key', key: 'key', crt: 'key', cer: 'key', der: 'key', p12: 'key', pfx: 'key', pub: 'key', ppk: 'key', gpg: 'key', asc: 'key', kdbx: 'key', jks: 'key',
   sln: 'project', csproj: 'project', vbproj: 'project', fsproj: 'project', vcxproj: 'project', props: 'project', targets: 'project', xcodeproj: 'project',
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', bmp: 'image', webp: 'image', ico: 'image', tif: 'image', tiff: 'image', heic: 'image', heif: 'image', avif: 'image', psd: 'image', raw: 'image', svg: 'svg',
@@ -159,6 +160,7 @@ export function fileTypeOf(name = '', language = '') {
     (/^(dockerfile|containerfile)\b/.test(base) ? 'docker' : null) ??
     (/^readme\b/.test(base) && !ext ? 'txt' : null) ??
     (base.endsWith('.drawio.xml') ? 'drawio' : null) ??
+    (base.endsWith('.vault.locked') ? 'vault' : null) ??
     EXTENSIONS[ext] ??
     (!ext || !/^[a-z0-9]{1,8}$/.test(ext) ? LANGUAGES[String(language).toLowerCase()] : null) ??
     (ext ? 'file' : 'txt');

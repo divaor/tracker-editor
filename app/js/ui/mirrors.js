@@ -159,7 +159,7 @@ export function MirrorDialog({ draft = {}, actions, onClose }) {
       </${Field}>
       <div class="field"><span>Folder on the server</span>
         <div class="row-input">
-          <input value=${form.remote} spellcheck="false" placeholder="/var/www/site" onInput=${(e) => set({ remote: e.currentTarget.value })} />
+          <input value=${form.remote} spellcheck=${false} placeholder="/var/www/site" onInput=${(e) => set({ remote: e.currentTarget.value })} />
           <button type="button" class="btn sm" disabled=${!form.conn} aria-expanded=${browsing} onClick=${() => setBrowsing(!browsing)}>Browse…</button>
         </div>
       </div>
@@ -180,7 +180,7 @@ export function MirrorDialog({ draft = {}, actions, onClose }) {
         <small class="muted">${MODE_HINTS[form.mode]}</small>
       </div>`}
       <${Field} label="Leave out" hint="Names or patterns, separated by commas" wide>
-        <input value=${form.exclude} spellcheck="false" onInput=${(e) => set({ exclude: e.currentTarget.value })} />
+        <input value=${form.exclude} spellcheck=${false} onInput=${(e) => set({ exclude: e.currentTarget.value })} />
       </${Field}>
       <${Check} checked=${Boolean(form.uploadOnSave)} label="Upload when I save a file here" hint="A file saved in the editor goes to the server at once, unless the server’s copy changed since they were last the same (then you are asked)."
         onChange=${(uploadOnSave) => set({ uploadOnSave })} />

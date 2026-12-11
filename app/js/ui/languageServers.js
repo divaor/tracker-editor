@@ -95,7 +95,7 @@ export function RenameSymbolDialog({ word, onRename, onClose }) {
       <button type="submit" form="rename-symbol" class="btn primary" disabled=${!valid}>Rename</button>`}>
     <form id="rename-symbol" onSubmit=${submit}>
       <label class="field"><span class="field-label">New name</span>
-        <input value=${name} onInput=${(e) => setName(e.currentTarget.value)} onFocus=${(e) => e.currentTarget.select()} spellcheck="false" autocomplete="off" />
+        <input value=${name} onInput=${(e) => setName(e.currentTarget.value)} onFocus=${(e) => e.currentTarget.select()} spellcheck=${false} autocomplete="off" />
       </label>
       <p class="muted small">Every use in the project, as the language server sees it. When other files change too, you see every change before it is made.</p>
     </form>

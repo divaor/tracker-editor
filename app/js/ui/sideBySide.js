@@ -221,7 +221,7 @@ export function SideBySideDialog({ onClose, actions }) {
       ${rows.map((r) => addRow(r, { nested: true }))}
       <form class="sbs-path" onSubmit=${(e) => addTyped(e, head.id)}>
         <${Icon} name="folderOpen" size=${14} />
-        <input value=${value} list=${`sbs-paths-${head.id}`} placeholder="Path on this server… (/var/www/site, ~/site)" aria-label=${`Path on ${head.name}`} spellcheck="false"
+        <input value=${value} list=${`sbs-paths-${head.id}`} placeholder="Path on this server… (/var/www/site, ~/site)" aria-label=${`Path on ${head.name}`} spellcheck=${false}
           onFocus=${() => startTyping(head.id)} onInput=${(e) => setTyping((t) => ({ ...t, [head.id]: e.currentTarget.value }))} />
         <datalist id=${`sbs-paths-${head.id}`}>${suggest.id === head.id && suggest.list.map((s) => html`<option value=${s} />`)}</datalist>
         <button type="submit" class="btn sm" disabled=${!value.trim() || Boolean(busy)}>${busy === `path:${head.id}` ? 'Checking…' : 'Add'}</button>
@@ -301,7 +301,7 @@ export function SideBySideDialog({ onClose, actions }) {
       <h3 class="sbs-part-head"><span class="sbs-step">2</span>Add a folder<span class="muted small">one or several</span></h3>
       <div class="fm-filter">
         <${Icon} name="search" size=${15} />
-        <input ref=${filterField} value=${query} placeholder="Find a folder or a server" aria-label="Find a folder to add" spellcheck="false" autocomplete="off" onInput=${(e) => setQuery(e.currentTarget.value)} />
+        <input ref=${filterField} value=${query} placeholder="Find a folder or a server" aria-label="Find a folder to add" spellcheck=${false} autocomplete="off" onInput=${(e) => setQuery(e.currentTarget.value)} />
         <${ClearButton} value=${query} onClear=${() => setQuery('')} label="Clear" />
       </div>
       <div class="sbs-add-list">

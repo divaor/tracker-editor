@@ -126,7 +126,7 @@ export function TabNameField({ initial, onDone, onCancel, label = 'The terminalâ
     settled.current = true;
     keep ? onDone(input.current.value) : onCancel();
   };
-  return html`<input ref=${input} class=${className} defaultValue=${initial} aria-label=${label} spellcheck="false" maxLength="60"
+  return html`<input ref=${input} class=${className} defaultValue=${initial} aria-label=${label} spellcheck=${false} maxLength="60"
     onKeyDown=${(e) => {
       e.stopPropagation();
       if (e.key === 'Enter') finish(true);

@@ -18,7 +18,7 @@ function PasswordInput({ value, onInput, label, autoFocus = false, newPassword =
   }, []);
   return html`<span class="locked-password">
     <input ref=${ref} type=${shown ? 'text' : 'password'} value=${value} onInput=${(e) => onInput(e.currentTarget.value)} aria-label=${label} placeholder=${label}
-      autocomplete=${newPassword ? 'new-password' : 'current-password'} spellcheck="false" autocapitalize="off" autocorrect="off" />
+      autocomplete=${newPassword ? 'new-password' : 'current-password'} spellcheck=${false} autocapitalize="off" autocorrect=${false} />
     ${onShown && html`<button type="button" class="icon-btn" aria-label=${shown ? 'Hide the password' : 'Show the password'} title=${shown ? 'Hide' : 'Show'} aria-pressed=${shown} onClick=${() => onShown(!shown)}><${Icon} name=${shown ? 'eyeOff' : 'eye'} size=${16} /></button>`}
   </span>`;
 }
@@ -87,10 +87,11 @@ export function LockScreen({ name, where, relock = false, onUnlock, onClose }) {
  * A new locked file: its name and password (twice). `where`: 'folder' (a file "<name>.locked" in
  * `dir`, written encrypted) or 'notes' (a note in My files, synced as ciphertext).
  */
-export function NewLockedDialog({ where, place, defaultName = 'notes.md', onCreate, onClose }) {
-  const [name, setName] = useState(defaultName);
+export function NewLockedDialog({ where, place, defaultName = 'notes.md', vault = false, onCreate, onClose }) {
+  const [name, setName] = useState(vault ? 'Passwords' : defaultName);
   const [pw, setPw] = useState({ password: '', ok: false });
-  const [relock, setRelock] = useState(false);
+  // A password vault asks again by default each time its tab is come back to.
+  const [relock, setRelock] = useState(vault);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const create = async (e) => {
@@ -99,19 +100,22 @@ export function NewLockedDialog({ where, place, defaultName = 'notes.md', onCrea
     setBusy(true);
     setError('');
     try {
-      await onCreate({ name: name.trim(), password: pw.password, relock });
+      await onCreate({ name: vault ? `${name.trim().replace(/\.vault$/i, '')}.vault` : name.trim(), password: pw.password, relock });
     } catch (err) {
       setError(messageOf(err));
       setBusy(false);
     }
   };
-  return html`<${Modal} title="New locked file" onClose=${onClose} className="locked-dialog"
+  const fileName = vault ? `${name.trim().replace(/\.vault$/i, '') || 'Passwords'}.vault` : name.trim() || 'name';
+  return html`<${Modal} title=${vault ? 'New password vault' : 'New locked file'} onClose=${onClose} className="locked-dialog"
     footer=${html`<button type="button" class="btn" onClick=${onClose}>Cancel</button>
-      <button type="button" class="btn primary" disabled=${!pw.ok || !name.trim() || busy} onClick=${create}><${Icon} name="lock" size=${15} />${busy ? 'Locking…' : 'Create'}</button>`}>
+      <button type="button" class="btn primary" disabled=${!pw.ok || !name.trim() || busy} onClick=${create}><${Icon} name=${vault ? 'key' : 'lock'} size=${15} />${busy ? 'Locking…' : 'Create'}</button>`}>
     <form class="locked-form" onSubmit=${create}>
-      <p class="muted small">${where === 'folder' ? html`In <strong>${place}</strong>, as <code>${name.trim() || 'name'}.locked</code>: what is on disk is encrypted.` : html`In My files${place ? html` (${place})` : ''}: what this device keeps${isLocal() ? '' : ' and syncs'} is encrypted. Its name is not.`}</p>
-      <label class="field"><span>Name</span><input value=${name} onInput=${(e) => setName(e.currentTarget.value)} spellcheck="false" ref=${(el) => el && !el.dataset.done && ((el.dataset.done = '1'), setTimeout(() => el.select(), 0))} /><small>Its type (.md, .txt…) gives its colors once open.</small></label>
-      <${NewPassword} onChange=${setPw} />
+      ${vault && html`<p>Your logins, cards, codes and notes in one file, encrypted with a password of its own (its <strong>master password</strong>). Nothing in it ever goes to the model, and copied passwords leave the clipboard by themselves.</p>`}
+      <p class="muted small">${where === 'folder' ? html`In <strong>${place}</strong>, as <code>${fileName}.locked</code>: what is on disk is encrypted.` : html`In My files${place ? html` (${place})` : ''}, as <code>${fileName}</code>: what this device keeps${isLocal() ? '' : ' and syncs'} is encrypted. Its name is not.`}</p>
+      <label class="field"><span>Name</span><input value=${name} onInput=${(e) => setName(e.currentTarget.value)} spellcheck=${false} ref=${(el) => el && !el.dataset.done && ((el.dataset.done = '1'), setTimeout(() => el.select(), 0))} /><small>${vault ? 'It ends in .vault.' : 'Its type (.md, .txt…) gives its colors once open.'}</small></label>
+      ${vault && html`<p class="muted small">Make the master password long and easy for you to remember: four or five words beat a short mix of symbols (the generator's Words make one). Write it down somewhere safe at first.</p>`}
+      <${NewPassword} onChange=${setPw} label=${vault ? 'Master password' : 'Password'} />
       <${RelockCheck} checked=${relock} onChange=${setRelock} />
       <p class="notice warn"><${Icon} name="alert" size=${15} /><span>${FORGOTTEN}</span></p>
       ${error && html`<p class="notice error" role="alert"><${Icon} name="alert" size=${15} /><span>${error}</span></p>`}

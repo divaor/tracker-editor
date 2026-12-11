@@ -685,6 +685,35 @@ function LockedCard({ settings, actions }) {
   </${Card}>`;
 }
 
+const CLEAR_CHOICES = [
+  { value: 10, label: 'After 10 seconds' },
+  { value: 20, label: 'After 20 seconds' },
+  { value: 30, label: 'After 30 seconds' },
+  { value: 60, label: 'After a minute' },
+  { value: 120, label: 'After 2 minutes' },
+  { value: 0, label: 'Never (until something else is copied)' },
+];
+
+// Passwords (0.64): the vault and the generator.
+function PasswordsCard({ settings, actions }) {
+  const seconds = settings.passwordClearSeconds ?? 30;
+  return html`<${Card} title="Passwords" icon="key" id="passwords">
+    <p class="muted small">A password vault is a file locked with its own master password whose logins show as a list: copy, two-step codes, weak and reused ones, import from browsers. Nothing in it goes to the model, and what you copy from it stays out of clipboard histories${isDesktopApp() ? ' (Windows’ Win+V and its cloud clipboard, macOS and KDE managers)' : isAndroidApp() ? ' (marked sensitive: hidden in the keyboard’s clipboard)' : ''}.</p>
+    <div class="field-grid">
+      <${Field} label="Take a copied password off the clipboard">
+        <select value=${String(seconds)} onChange=${(e) => saveSettings({ passwordClearSeconds: Number(e.currentTarget.value) })}>
+          ${CLEAR_CHOICES.map((c) => html`<option key=${c.value} value=${String(c.value)}>${c.label}</option>`)}
+        </select>
+      </${Field}>
+    </div>
+    <div class="card-actions">
+      <button type="button" class="btn sm" onClick=${() => actions.command('passwords-open')}><${Icon} name="key" size=${15} />Open passwords</button>
+      <button type="button" class="btn sm" onClick=${() => actions.command('passwords-new')}><${Icon} name="plus" size=${15} />New password vault…</button>
+      <button type="button" class="btn sm" onClick=${() => actions.command('password-generate')}><${Icon} name="rotate" size=${15} />Generate a password…</button>
+    </div>
+  </${Card}>`;
+}
+
 function DictationCard({ settings }) {
   return html`<${Card} title="Voice notes" icon="mic">
     <p class="muted small">The microphone button at the top dictates into the open file, or a new note. Your browser's speech service turns speech into text (on Android, Google's). Say “new line” or “new paragraph” (“nueva línea”, “nuevo párrafo”, “punto y aparte” in Spanish) for line breaks.</p>
@@ -1191,6 +1220,7 @@ export function SettingsView({ settings, sync, actions }) {
     ${dictationSupported() && html`<${DictationCard} settings=${settings} />`}
     <${EncryptionCard} actions=${actions} />
     <${LockedCard} settings=${settings} actions=${actions} />
+      <${PasswordsCard} settings=${settings} actions=${actions} />
     <${DataCard} actions=${actions} />
     <p class="muted small about">Tinta ${APP_VERSION} · ${isAndroidApp() ? 'Android app' : window.desktop ? `Desktop app (Electron ${window.desktop.versions?.electron ?? ''})` : 'Web app'} · <a href="https://github.com/divaor/tracker-editor" target="_blank" rel="noopener">Source</a></p>
     ${window.desktop?.android?.sendLog &&

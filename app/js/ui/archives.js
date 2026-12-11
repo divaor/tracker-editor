@@ -24,7 +24,7 @@ export function PasswordField({ value, onInput, label = 'Password', shown, onSho
     if (autoFocus) setTimeout(() => input.current?.focus(), 0);
   }, []);
   return html`<div class="row-input password-field">
-    <input ref=${input} id=${id} type=${shown ? 'text' : 'password'} value=${value} aria-label=${label} placeholder=${placeholder} autocomplete="off" spellcheck="false"
+    <input ref=${input} id=${id} type=${shown ? 'text' : 'password'} value=${value} aria-label=${label} placeholder=${placeholder} autocomplete="off" spellcheck=${false}
       onInput=${(e) => onInput(e.currentTarget.value)} />
     <button type="button" class="icon-btn sm" aria-pressed=${Boolean(shown)} aria-label=${shown ? 'Hide the password' : 'Show the password'} title=${shown ? 'Hide the password' : 'Show the password'}
       onMouseDown=${(e) => e.preventDefault()} onClick=${() => onShown(!shown)}><${Icon} name=${shown ? 'eyeOff' : 'eye'} size=${15} /></button>
@@ -93,7 +93,7 @@ export function ExtractDialog({ entry, folderName, onExtract, onClose }) {
         <small>${to === 'here' ? 'Names already there are asked about: replace, keep both or skip.' : 'Beside the archive; “(2)” is added when the name is taken.'}</small>
       </div>
       ${to === 'folder' && html`<label class="field span-2"><span>Folder name</span>
-        <input value=${name} spellcheck="false" onInput=${(e) => setName(e.currentTarget.value)} />
+        <input value=${name} spellcheck=${false} onInput=${(e) => setName(e.currentTarget.value)} />
         ${problem && html`<small class="error-text">${problem}</small>`}
       </label>`}
       ${locked || askPassword
@@ -144,7 +144,7 @@ export function CompressDialog({ items, folderName, onCompress, onClose }) {
       <button type="button" class="btn primary" disabled=${Boolean(problem)} onClick=${go}><${Icon} name="archive" size=${15} />Compress</button>`}>
     <form class="field-grid" onSubmit=${go}>
       <label class="field span-2"><span>Name</span>
-        <div class="row-input archive-name"><input value=${name} spellcheck="false" onInput=${(e) => setName(e.currentTarget.value)} aria-describedby="archive-ext" /><span class="muted" id="archive-ext">${spec.ext}${volume ? '.001…' : ''}</span></div>
+        <div class="row-input archive-name"><input value=${name} spellcheck=${false} onInput=${(e) => setName(e.currentTarget.value)} aria-describedby="archive-ext" /><span class="muted" id="archive-ext">${spec.ext}${volume ? '.001…' : ''}</span></div>
         ${nameProblem ? html`<small class="error-text">${nameProblem}</small>` : html`<small>In ${folderName}; “(2)” is added when the name is taken.</small>`}
       </label>
       <div class="field span-2"><span>Format</span>

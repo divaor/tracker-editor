@@ -242,7 +242,7 @@ export function FolderMenu({ at, owner, onClose, shown, current, roots, favorite
   return html`<div class="menu folder-menu" role="dialog" aria-label="Folders" ref=${ref} style=${{ left: `${pos.left}px`, top: `${pos.top}px` }} onKeyDown=${onKeyDown}>
     <div class="fm-filter">
       <${Icon} name="search" size=${15} />
-      <input ref=${field} value=${query} placeholder="Find a folder, a server or a comparison" aria-label="Find a folder" spellcheck="false" autocomplete="off"
+      <input ref=${field} value=${query} placeholder="Find a folder, a server or a comparison" aria-label="Find a folder" spellcheck=${false} autocomplete="off"
         onInput=${(e) => setQuery(e.currentTarget.value)} />
       <${ClearButton} value=${query} onClear=${() => setQuery('')} label="Clear" />
     </div>

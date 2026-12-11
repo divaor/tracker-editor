@@ -688,7 +688,7 @@ function DiskBar({ disk, buttons, moreItems, locked = false, diagram = false, ac
  * here only what needs no text; open, a Lock button and its options, and nothing that sends its
  * text or name elsewhere (the model, Claude, other apps, comparisons).
  */
-export function FileBar({ file, repo, disk, sealed, locked = null, projects, canPreview, preview, settings, sync, run = null, diagram = null, actions }) {
+export function FileBar({ file, repo, disk, sealed, locked = null, vault = false, projects, canPreview, preview, settings, sync, run = null, diagram = null, actions }) {
   const previewButton =
     canPreview &&
     html`<button type="button" class="btn ghost sm ${preview ? 'on' : ''}" aria-pressed=${preview} title="Show a reading view next to the text" onClick=${actions.togglePreview}><${Icon} name="eye" size=${15} /><span class="label">Preview</span></button>`;
@@ -719,8 +719,8 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
     ].filter(Boolean);
     return items.length ? [...items, { separator: true }] : [];
   };
-  // What edits text: not for a diagram shown as one.
-  const texty = !diagram?.shown;
+  // What edits text: not for a diagram shown as one, nor a password vault (ui/passwordVault.js).
+  const texty = !diagram?.shown && !vault;
   const docItems = () => [
     { label: 'Open with its program', icon: 'external', run: () => actions.openOutside(disk.path) },
     inFolders(disk.path) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(disk.path) },
@@ -821,7 +821,8 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
   ];
   if (disk?.doc) return html`<${DiskBar} disk=${disk} buttons=${[(disk.asText || readsAloud(disk.doc)) && listenButton, shareButton]} moreItems=${docItems} actions=${actions} />`;
   if (disk && locked && !locked.open) return html`<${DiskBar} disk=${disk} locked buttons=${[]} moreItems=${lockedItems} actions=${actions} />`;
-  if (disk && locked) return html`<${DiskBar} disk=${disk} locked buttons=${[lockButton, previewButton, listenButton]} moreItems=${() => moreItems()} actions=${actions} />`;
+  // A password vault (ui/passwordVault.js) is never previewed or read aloud.
+  if (disk && locked) return html`<${DiskBar} disk=${disk} locked buttons=${[lockButton, !vault && previewButton, !vault && listenButton]} moreItems=${() => moreItems()} actions=${actions} />`;
   if (disk && diagram?.shown) return html`<${DiskBar} disk=${disk} diagram buttons=${[diagramButton, shareButton]} moreItems=${() => moreItems()} actions=${actions} />`;
   if (disk) return html`<${DiskBar} disk=${disk} buttons=${[run && html`<${RunGroup} run=${run} actions=${actions} />`, diagramButton, previewButton, listenButton, shareButton]} moreItems=${() => moreItems()} actions=${actions} />`;
   if (repo) {
@@ -868,11 +869,11 @@ export function FileBar({ file, repo, disk, sealed, locked = null, projects, can
       ${file.project
         ? html`<${ProjectChip} project=${project} name=${file.project} onClick=${() => actions.openDialog({ type: 'file', id: file.id })} />`
         : html`<button type="button" class="btn ghost sm add-project" onClick=${() => actions.openDialog({ type: 'file', id: file.id })}><${Icon} name="folder" size=${14} />Add project</button>`}
-      <span class="filebar-note"><${Icon} name="unlock" size=${14} />Locked with a password · open</span>
+      <span class="filebar-note"><${Icon} name=${vault ? 'key' : 'unlock'} size=${14} />${vault ? 'Password vault · open' : 'Locked with a password · open'}</span>
       <span class="spacer" />
       ${lockButton}
-      ${previewButton}
-      ${listenButton}
+      ${!vault && previewButton}
+      ${!vault && listenButton}
       <${MenuButton} label="More" items=${() => moreItems(file.id)} />
     </div>`;
   }
@@ -1056,7 +1057,7 @@ function ServerStatus({ lsp, open, actions }) {
   </button>`;
 }
 
-export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false, terminalsTab = null }) {
+export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false, vault = false, terminalsTab = null }) {
   const setLanguage = (value) => file && actions.patch(file.id, { language: value === 'auto' ? '' : value });
   let state = '';
   const kind = file ? 'synced' : repo ? 'doc' : disk ? (isRemotePath(disk.path) ? 'remote' : 'disk') : null;
@@ -1123,15 +1124,17 @@ export function StatusBar({ recording, big, cursor, language, file, repo, disk, 
     ${cursor && html`<span class="status-item">Ln ${cursor.line}, Col ${cursor.column}${cursor.selected ? ` (${cursor.selected} selected)` : ''}${cursor.cursors > 1 ? ` · ${cursor.cursors} cursors` : ''}</span>`}
     ${cursor && html`<span class="status-item hide-narrow">${cursor.lines} lines</span>`}
     ${diagram && html`<span class="status-item" title="Shown as a diagram (draw.io); As text shows its XML">draw.io diagram</span>`}
+    ${vault && html`<span class="status-item">Password vault</span>`}
     ${file &&
     !diagram &&
+    !vault &&
     html`<label class="status-item status-select" title="Language (highlighting)">
       <select value=${file.language || 'auto'} onChange=${(e) => setLanguage(e.currentTarget.value)} aria-label="Language">
         <option value="auto">${file.language ? 'Auto (by name)' : `${language} (auto)`}</option>
         ${languageNames().map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
       </select>
     </label>`}
-    ${(repo || disk) && !diagram && html`<span class="status-item">${disk?.doc ? documentLabel(disk.name) : language || PLAIN_TEXT}</span>`}
+    ${(repo || disk) && !diagram && !vault && html`<span class="status-item">${disk?.doc ? documentLabel(disk.name) : language || PLAIN_TEXT}</span>`}
     ${cursor?.indent && html`<${IndentButton} indent=${cursor.indent} actions=${actions} />`}
     <${TextSizeButton} size=${terminalsTab ? terminalsTab.size : clampFont(settings.fontSize)} terminal=${terminalsTab} actions=${actions} />
     ${!terminalsTab &&

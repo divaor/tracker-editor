@@ -185,6 +185,18 @@ export function createLockedTabs({ host, onChange = () => {}, onLost = () => {},
       }).then(() => s.last.text);
     },
 
+    /**
+     * The plain text of another locked text (a copy of this tab's file: a sync conflict's), with
+     * this tab's key while it has the same password (the same salt), else with `password`. Throws
+     * LockedError: 'other-password' (the key does not open it: ask for its password), 'wrong-password'.
+     */
+    async openOther(tabKey, text, password = null) {
+      const s = open.get(tabKey);
+      if (!s) throw new Error('Open it with its password first.');
+      if (password) return (await unlockText(text, password)).plain;
+      return (await openWithKey(s.key, s.header, text)).plain;
+    },
+
     /** Checks a password against a locked tab's file (throws LockedError 'wrong-password'). */
     async check(tabKey, password) {
       await unlockText(storedText(tabKey) ?? '', password);
@@ -240,6 +252,8 @@ export function createLockedTabs({ host, onChange = () => {}, onLost = () => {},
           s.base = s.last = { plain, text };
           s.latest = plain;
           rawReplace?.(at, plain);
+          // What shows it without the editor (a password vault) draws it again.
+          onChange();
         } catch {
           open.delete(at);
           host()?.drop(at, { save: false });

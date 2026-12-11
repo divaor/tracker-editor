@@ -500,6 +500,10 @@ contextBridge.exposeInMainWorld('desktop', {
     clear: () => ipcRenderer.invoke('clip:clear'),
     // The next copy (from a file locked with a password) stays out of the history.
     skipNext: () => ipcRenderer.invoke('clip:skip-next'),
+    // A password (0.64): put on the clipboard kept out of histories, taken off after `seconds`
+    // while still there; `clearSecret` takes it off now (the vault locked).
+    copySecret: (text, seconds) => ipcRenderer.invoke('clip:secret', text, seconds),
+    clearSecret: () => ipcRenderer.invoke('clip:secret-clear'),
     onChanged(callback) {
       const listener = () => callback();
       ipcRenderer.on('clip:changed', listener);

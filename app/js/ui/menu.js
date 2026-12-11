@@ -116,7 +116,7 @@ function Panel({ items, label, at, anchor, parentRect, onRun, onDrill, back, cla
       style=${{ left: `${pos.left}px`, top: `${pos.top}px` }} onPointerEnter=${() => (clearTimeout(hover.current), keepOpen?.())}>
       ${back && html`<button type="button" class="menu-item menu-back" onClick=${back.run}><${Icon} name="chevronLeft" size=${15} /><span>${back.label}</span></button><div class="menu-separator" role="separator" />`}
       ${filter &&
-      html`<input class="menu-filter" type="search" placeholder="Filter" aria-label=${`Filter ${label}`} value=${query} spellcheck="false" autocomplete="off"
+      html`<input class="menu-filter" type="search" placeholder="Filter" aria-label=${`Filter ${label}`} value=${query} spellcheck=${false} autocomplete="off"
         onInput=${(e) => (setQuery(e.currentTarget.value), setOpen(null))}
         onKeyDown=${(e) => {
           if (e.key !== 'Enter') return;

@@ -150,10 +150,10 @@ export function TerminalCommandsDialog({ text = '', actions, onClose }) {
       <button type="submit" form="terminal-command" class="btn primary"><${Icon} name=${form.id ? 'save' : 'plus'} size=${15} />${form.id ? 'Save the changes' : 'Save the command'}</button>`}>
     <form id="terminal-command" class="fields" onSubmit=${save}>
       <label class="field"><span class="field-label">Command</span>
-        <textarea class="terminal-command-text" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" value=${form.text} autofocus
+        <textarea class="terminal-command-text" rows="3" spellcheck=${false} autocapitalize="off" autocomplete="off" value=${form.text} autofocus
           placeholder="docker compose logs -f --tail 100" onInput=${field('text')} /></label>
       <label class="field"><span class="field-label">Name (optional)</span>
-        <input value=${form.name} maxLength="60" spellcheck="false" placeholder="Follow the logs" onInput=${field('name')} /></label>
+        <input value=${form.name} maxLength="60" spellcheck=${false} placeholder="Follow the logs" onInput=${field('name')} /></label>
       <label class="terminal-session-check"><input type="checkbox" checked=${form.enter} onChange=${field('enter')} /><span>Press Enter after it (runs it at once)</span></label>
     </form>
     ${list.length > 0 &&

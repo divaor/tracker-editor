@@ -105,13 +105,13 @@ export function ServerDialog({ conn = {}, actions, onClose, onSaved = null }) {
       ${place
         ? html`<${PlaceFields} form=${form} set=${set} conn=${conn} actions=${actions} onClose=${onClose} />`
         : html`<${Field} label="Server (host name or address)">
-        <input value=${form.host ?? ''} placeholder="files.example.com" autocomplete="off" spellcheck="false" onInput=${(e) => set({ host: e.currentTarget.value })} />
+        <input value=${form.host ?? ''} placeholder="files.example.com" autocomplete="off" spellcheck=${false} onInput=${(e) => set({ host: e.currentTarget.value })} />
       </${Field}>
       <${Field} label="Port">
         <input value=${form.port} placeholder=${String(PORTS[form.protocol])} inputmode="numeric" onInput=${(e) => set({ port: e.currentTarget.value.replace(/\D/g, '') })} />
       </${Field}>
       <${Field} label="User name">
-        <input value=${form.user ?? ''} autocomplete="off" spellcheck="false" onInput=${(e) => set({ user: e.currentTarget.value })} />
+        <input value=${form.user ?? ''} autocomplete="off" spellcheck=${false} onInput=${(e) => set({ user: e.currentTarget.value })} />
       </${Field}>
       <${Field} label="Name in the editor" hint="Shown on tabs and in Folders">
         <input value=${form.name ?? ''} placeholder=${form.host || 'My server'} onInput=${(e) => set({ name: e.currentTarget.value })} />
@@ -143,7 +143,7 @@ export function ServerDialog({ conn = {}, actions, onClose, onSaved = null }) {
         </select>
       </${Field}>`}
       <${Field} label="Start in folder" hint="Blank: your home folder on the server" wide>
-        <input value=${form.path ?? ''} placeholder="/var/www" spellcheck="false" onInput=${(e) => set({ path: e.currentTarget.value })} />
+        <input value=${form.path ?? ''} placeholder="/var/www" spellcheck=${false} onInput=${(e) => set({ path: e.currentTarget.value })} />
       </${Field}>`}
       <${Check} checked=${form.autoSave} label=${place ? 'Save automatically' : 'Save to the server automatically'} hint="A moment after you stop typing. Off: Ctrl+S saves, and the tab says when it is not saved."
         onChange=${(autoSave) => set({ autoSave })} />
@@ -227,10 +227,10 @@ function PlaceFields({ form, set, conn, actions, onClose }) {
       <input value=${form.name ?? ''} placeholder=${picked || (docker ? 'web-1' : 'Ubuntu')} onInput=${(e) => set({ name: e.currentTarget.value })} />
     </${Field}>
     <${Field} label="Run as user" hint=${docker ? 'Blank: the container’s own (often root)' : 'Blank: the distribution’s default user'}>
-      <input value=${form.user ?? ''} placeholder=${docker ? 'node, www-data, 1000…' : ''} autocomplete="off" spellcheck="false" onInput=${(e) => set({ user: e.currentTarget.value })} />
+      <input value=${form.user ?? ''} placeholder=${docker ? 'node, www-data, 1000…' : ''} autocomplete="off" spellcheck=${false} onInput=${(e) => set({ user: e.currentTarget.value })} />
     </${Field}>
     <${Field} label="Start in folder" hint=${docker ? 'Blank: the container’s working folder' : 'Blank: your home folder there'} wide>
-      <input value=${form.path ?? ''} placeholder=${docker ? '/app' : '/home/you/projects'} spellcheck="false" onInput=${(e) => set({ path: e.currentTarget.value })} />
+      <input value=${form.path ?? ''} placeholder=${docker ? '/app' : '/home/you/projects'} spellcheck=${false} onInput=${(e) => set({ path: e.currentTarget.value })} />
     </${Field}>
     <p class="muted small span-2">${docker
       ? 'The editor reaches its files and a terminal through docker exec, as you would; nothing is installed in it and nothing else is run. Git, debugging and Docker’s own commands stay on this computer.'
@@ -328,7 +328,7 @@ export function PromptDialog({ info, onAnswer }) {
       ${info.instructions && html`<p class="prompt-instructions">${info.instructions}</p>`}
       ${prompts.map(
         (p, i) => html`<label class="field" key=${i}><span>${p.prompt.replace(/:\s*$/, '') || 'Answer'}</span>
-          <input type=${p.echo ? 'text' : 'password'} value=${values[i]} autocomplete="off" spellcheck="false"
+          <input type=${p.echo ? 'text' : 'password'} value=${values[i]} autocomplete="off" spellcheck=${false}
             onInput=${(e) => {
               const next = [...values];
               next[i] = e.currentTarget.value;

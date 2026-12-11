@@ -84,6 +84,10 @@ import { keyboardState } from './editKeys.js';
 import { draggedPaths, draggedTab, dropped, isOwnDrop } from './dragOut.js';
 import { dataClient, getSyncState, movedTo, onSyncResult, onSyncState, syncNow } from './syncManager.js';
 import { setCursor as reportCursor, useCursor } from './cursorState.js';
+import { emptyVault, isVaultText, mergeVaults, parseVault, serializeVault } from './passwords.js';
+import { clearSecret, copySecret } from './secretClip.js';
+import { VaultView } from './ui/passwordVault.js';
+import { PasswordGeneratorDialog } from './ui/passwords.js';
 import { isTextAttachment, matchesScope, projectKey, projectList } from './tracker-model.js';
 import { AssistantPanel } from './ui/assistant.js';
 import { dismissToast, Toasts, toast } from './ui/components.js';
@@ -159,9 +163,16 @@ const LOCKED_NOT_SENT = 'This file is locked with a password: its text and its n
 // Files locked with a password (locked.js): the open ones' keys and texts, in this page's memory
 // only (lockedTabs.js), and the editor host they open in.
 let editorHost = null;
+// A password vault open (passwords.js): when the last one locks, a password copied from it comes off the clipboard.
+let vaultWasOpen = false;
 const locks = createLockedTabs({
   host: () => editorHost,
-  onChange: () => window.dispatchEvent(new Event('locked:change')),
+  onChange: () => {
+    window.dispatchEvent(new Event('locked:change'));
+    const vaultOpen = locks.openKeys().some((k) => isVaultText(locks.plainOf(k)));
+    if (vaultWasOpen && !vaultOpen) clearSecret();
+    vaultWasOpen = vaultOpen;
+  },
   onLost: (key, why) =>
     toast(why === 'unlocked' ? `${tabName(key)} is not locked any more: its lock was taken off elsewhere.` : `${tabName(key)} changed elsewhere and is locked with another password now, so it locked here.`, { timeout: 9000 }),
 });
@@ -1860,6 +1871,8 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
       // Reads the active tab aloud from the cursor (or just the selection); again to pause or resume.
       readAloud() {
         if (getReaderState().status !== 'idle') return toggleReading();
+        // A password vault is never read aloud (a speech server would get its passwords).
+        if (isVaultText(locks.plainOf(store.session.active))) return toast('A password vault is not read aloud.');
         if (docReader) return docReader.listen();
         if (previewReader?.hidesText()) return previewReader.listen();
         const host = hostRef.current;
@@ -1944,6 +1957,8 @@ export function App() {
   const [problems, setProblems] = useState({});
   const [searchSeed, setSearchSeed] = useState(null); // what Find in files starts with
   const [dialog, setDialog] = useState(null);
+  // A password from the generator on its way to a vault: { key (the vault's tab), password }.
+  const [vaultIntent, setVaultIntent] = useState(null);
   const [sidebar, setSidebar] = useState(() => !isNarrow());
   // The cursor is not App state (cursorState.js): only its tab and its conflicts count here.
   const cursorKey = useCursor((c) => c?.key ?? null);
@@ -2516,6 +2531,9 @@ export function App() {
   const activeEncrypted = Boolean(activeFile?.encrypted) || isPrivateKey(activeKey);
   // What hides the editor's text: an encrypted file not unlocked, a locked one not open.
   const textGone = activeSealed || lockShown;
+  // A password vault (passwords.js): a locked file open here whose text is a vault's shows as a
+  // list of logins (ui/passwordVault.js) in the editor's place, never as text.
+  const vaultShown = Boolean(lockOpen && view === 'editor' && !compare && isVaultText(locks.plainOf(activeKey)));
   // A draw.io diagram (name.drawio, .dio, .drawio.xml) shows as a diagram in the editor's place
   // (ui/diagramView.js) unless shown as text: never one locked with a password (as previews), the
   // tail of a huge file, nor where the build has no diagram editor or in the Android app.
@@ -2532,7 +2550,7 @@ export function App() {
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    if (!activeKey || view !== 'editor' || (!activeFile && !activeRepo && !activeDisk) || activeSealed || docShown || diagramShown || (activeLocked && !lockOpen)) {
+    if (!activeKey || view !== 'editor' || (!activeFile && !activeRepo && !activeDisk) || activeSealed || docShown || diagramShown || vaultShown || (activeLocked && !lockOpen)) {
       host.hide();
       return;
     }
@@ -3970,21 +3988,114 @@ export function App() {
   };
   /** New locked file: in a folder (`dir`), or in My files. */
   actions.newLockedFile = (dir = null) => setDialog({ type: 'newLocked', dir: typeof dir === 'string' ? dir : null });
-  actions.createLocked = async ({ dir, name, password, relock }) => {
+
+  // ---- Passwords (0.64; passwords.js, ui/passwordVault.js, ui/passwords.js) ----
+
+  /** Copies a password, a username or a code: off the clipboard after the setting's seconds, out of clipboard histories. */
+  actions.copySecret = async (text, { what = 'Password' } = {}) => {
+    if (!text) return;
+    const seconds = getSettings().passwordClearSeconds ?? 30;
+    try {
+      await copySecret(text, seconds);
+      toast(`${what} copied${seconds ? `: off the clipboard in ${seconds} s` : ''}.`, { key: 'secret-copy', timeout: 3000 });
+    } catch (err) {
+      toast(`Could not copy: ${err.message}`, { kind: 'error' });
+    }
+  };
+  /** The vault tabs open here (unlocked), the active one first. */
+  const openVaults = () => locks.openKeys().filter((k) => isVaultText(locks.plainOf(k))).sort((a, b) => Number(b === store.session.active) - Number(a === store.session.active));
+  /** The notes and open files that are vaults by their name (locked or not open yet). */
+  const vaultTabs = () => [
+    ...store.live().filter((f) => /\.vault$/i.test(f.name) && store.isLocked(f.id)).map((f) => fileKey(f.id)),
+    ...store.diskTabs().filter((t) => /\.vault\.locked$/i.test(t.name)).map((t) => diskKey(t.path)),
+  ];
+  /** Generate a password… (the dialog). */
+  actions.passwordGenerator = () => setDialog({ type: 'passwordGen' });
+  /** New password vault…: in a folder (`dir`), or in My files. */
+  actions.newVault = (dir = null) => setDialog({ type: 'newLocked', dir: typeof dir === 'string' ? dir : null, vault: true });
+  /** Open passwords: the vault open, else the one there is (its lock screen), else a new one. */
+  actions.openPasswords = () => {
+    const open = openVaults()[0];
+    if (open) return actions.activate(open);
+    const known = vaultTabs();
+    if (known.length === 1) return actions.activate(known[0]);
+    if (known.length > 1) return setDialog({ type: 'quickOpen', query: '.vault' });
+    actions.newVault();
+  };
+  /** A vault's new text (its JSON): sealed into the locked file; a vault on disk is saved at once. */
+  actions.saveVaultText = async (key, text) => {
+    await locks.write(key, text);
+    const k = parseKey(key);
+    if (k?.kind === 'disk') await actions.saveDisk(k.path);
+    rerender();
+  };
+  /** The open vault's text as it is now (an Undo after other changes builds on it). */
+  actions.vaultText = (key = store.session.active) => locks.plainOf(key) ?? '';
+  /** A password from the generator kept in a vault: a new entry in the vault open, else open or make one first. */
+  actions.passwordToVault = (password) => {
+    const key = openVaults()[0];
+    setDialog(null);
+    if (key) {
+      actions.activate(key);
+      setVaultIntent({ key, password, at: Date.now() });
+      return;
+    }
+    toast(vaultTabs().length ? 'Open your vault with its master password first, then keep the password in it.' : 'Make a password vault first: New password vault…', {
+      timeout: 8000,
+      action: vaultTabs().length ? { label: 'Open it', run: actions.openPasswords } : { label: 'New vault…', run: () => actions.newVault() },
+    });
+  };
+  /** Other locked files a vault could merge (a sync conflict's copy first: its name starts like this one's). */
+  actions.vaultCandidates = (key = store.session.active) => {
+    const base = tabName(key).replace(/\.vault(\.locked)?$/i, '').toLowerCase();
+    const others = [
+      ...store.live().filter((f) => store.isLocked(f.id) && fileKey(f.id) !== key).map((f) => ({ key: fileKey(f.id), name: f.name, where: placeOfKey(fileKey(f.id)) })),
+      ...store.diskTabs().filter((t) => isLockedText(t.text) && diskKey(t.path) !== key).map((t) => ({ key: diskKey(t.path), name: t.name, where: placeOfKey(diskKey(t.path)) })),
+    ];
+    return others.sort((a, b) => Number(b.name.toLowerCase().startsWith(base)) - Number(a.name.toLowerCase().startsWith(base)) || a.name.localeCompare(b.name));
+  };
+  /** Merges another copy into the open vault: opened with its key (same password), else `password`; throws { code: 'needs-password' }. */
+  actions.mergeVault = async (otherKey, password = null, key = store.session.active) => {
+    const text = locks.storedText(otherKey);
+    if (!text) throw new Error('That file is not locked any more.');
+    let plain;
+    try {
+      plain = await locks.openOther(key, text, password);
+    } catch (err) {
+      if (err?.code === 'other-password' && !password) throw Object.assign(new Error('It has another password.'), { code: 'needs-password' });
+      throw err;
+    }
+    const theirs = parseVault(plain);
+    if (!theirs) throw new Error('That file is not a password vault.');
+    const ours = parseVault(locks.plainOf(key));
+    const { vault, added, changed } = mergeVaults(ours, theirs);
+    await actions.saveVaultText(key, serializeVault(vault));
+    return { added, changed };
+  };
+  /** Saves a text file the person names (export): the save dialog on the desktop and phone, a download in a browser. */
+  actions.saveTextFile = async (name, text) => {
+    if (window.desktop?.saveFile) {
+      const saved = await window.desktop.saveFile(name, text, { eol: 'crlf' });
+      if (saved) toast(`Saved to ${saved}. Delete it once it is imported where it goes.`, { timeout: 9000 });
+    } else download(name, text);
+  };
+  actions.createLocked = async ({ dir, name, password, relock, vault = false }) => {
     const inner = innerName(name.trim());
     if (!inner) throw new Error('Give it a name.');
-    const made = await lockText('', password, { name: inner, language: dir ? '' : (findLanguage(inner)?.name ?? ''), relock });
+    // A password vault's text is its JSON from the start (passwords.js).
+    const plain = vault ? serializeVault(emptyVault()) : '';
+    const made = await lockText(plain, password, { name: inner, language: dir || vault ? '' : (findLanguage(inner)?.name ?? ''), relock });
     if (dir) {
       const path = await window.desktop.folders.newFile(dir, lockedName(inner), { text: made.text });
-      locks.adopt(diskKey(path), { key: made.key, header: made.header, plain: '', text: made.text });
+      locks.adopt(diskKey(path), { key: made.key, header: made.header, plain, text: made.text });
       await actions.openDiskPath(path);
     } else {
       const id = store.create({ name: safeName(inner), text: made.text });
-      locks.adopt(fileKey(id), { key: made.key, header: made.header, plain: '', text: made.text });
+      locks.adopt(fileKey(id), { key: made.key, header: made.header, plain, text: made.text });
       setView('editor');
     }
     setDialog(null);
-    toast('Locked: it asks for its password every time it opens.', { timeout: 6000 });
+    toast(vault ? 'Your password vault is ready: its master password opens it, every time.' : 'Locked: it asks for its password every time it opens.', { timeout: 6000 });
   };
   /** Change the password… of the open locked tab: the current password first. */
   actions.changeLockPassword = (key = store.session.active) => {
@@ -6363,6 +6474,9 @@ export function App() {
       'drawio-export-png': () => actions.exportDiagram('png'),
       'line-endings': () => actions.lineEndingsMenu(),
       'locked-new': () => actions.newLockedFile(),
+      'password-generate': () => actions.passwordGenerator(),
+      'passwords-new': () => actions.newVault(),
+      'passwords-open': () => actions.openPasswords(),
       'locked-lock': () => actions.lockFile(),
       'locked-lock-all': () => actions.lockAllNow(),
       'locked-relock': () => actions.setRelock(),
@@ -6741,7 +6855,7 @@ export function App() {
       ${view === 'settings' && html`<${SettingsView} settings=${settings} sync=${sync} actions=${actions} />`}
       <div class="editor-view" hidden=${view === 'settings'}>
         <${TabBar} session=${store.session} projects=${projects} settings=${settings} actions=${actions} />
-        ${activeKey && !activeCompare && html`<${FileBar} file=${activeFile} repo=${activeRepo} disk=${activeDisk} sealed=${activeSealed} locked=${activeLocked ? { open: lockOpen } : null} projects=${projects} language=${languageName} sync=${sync}
+        ${activeKey && !activeCompare && html`<${FileBar} file=${activeFile} repo=${activeRepo} disk=${activeDisk} sealed=${activeSealed} locked=${activeLocked ? { open: lockOpen } : null} vault=${vaultShown} projects=${projects} language=${languageName} sync=${sync}
           canPreview=${Boolean(previewType) && !diagramShown} preview=${showPreview} settings=${settings} run=${diagramShown ? null : runInfo()} actions=${actions}
           diagram=${diagramTab ? { shown: diagramShown, editor: diagramsHere !== false, exports: diagramsHere !== false && Boolean(activeDisk && window.desktop?.folders && !isContentPath(activeDisk.path)) } : null} />`}
         ${activeKey && filterKeys.has(activeKey) && !compare && !textGone &&
@@ -6777,6 +6891,9 @@ export function App() {
               setTimeout(() => hostRef.current?.reveal(line, column, 1), 60);
             }} />`}
           ${activeSealed && html`<${LockedFile} file=${activeFile} actions=${actions} />`}
+          ${vaultShown &&
+          html`<${VaultView} key=${activeKey} name=${activeName} text=${locks.plainOf(activeKey)} genOptions=${settings.passwordGen} onGenOptions=${(o) => saveSettings({ passwordGen: o })}
+            actions=${actions} onSave=${(text) => actions.saveVaultText(activeKey, text)} intent=${vaultIntent?.key === activeKey ? vaultIntent : null} onIntentTaken=${() => setVaultIntent(null)} />`}
           ${lockShown &&
           html`<${LockScreen} key=${activeKey} name=${activeFile ? activeName : innerName(activeName)} where=${placeOfKey(activeKey)} relock=${Boolean(locks.headerOf(activeKey)?.relock)}
             onUnlock=${(password, opts) => actions.unlockTab(activeKey, password, opts)} onClose=${() => actions.close(activeKey)} />`}
@@ -6804,7 +6921,7 @@ export function App() {
           ? html`<${TerminalKeys} host=${keysShown} actions=${actions} />`
           : editing && activeKey && !textGone && !compare && !activeCompare && hostRef.current
           ? html`<${EditBar} host=${hostRef.current} actions=${actions} save=${activeDisk ? 'Save' : isLocal(settings) ? null : 'Sync'} />`
-          : html`<${CursorStatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} showCursor=${Boolean(activeKey && !docShown && !diagramShown && !activeCompare && !lockShown)} language=${languageName} diagram=${diagramShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup}
+          : html`<${CursorStatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} showCursor=${Boolean(activeKey && !docShown && !diagramShown && !vaultShown && !activeCompare && !lockShown)} language=${vaultShown ? '' : languageName} diagram=${diagramShown} vault=${vaultShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup}
           terminalsTab=${activeTerminalsTab() ? { size: terminalFontSize(), usual: TERMINAL_FONT, min: MIN_TERMINAL_FONT, max: MAX_TERMINAL_FONT } : null} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
           problems=${settings.problems !== false && activeKey ? problems[activeKey] : null} problemsOpen=${panel === 'problems'}
           lsp=${activeKey && settings.languageServers !== false ? lspRef.current?.statusOf(activeKey) : null} lspOpen=${panel === 'servers'}
@@ -6932,7 +7049,12 @@ export function App() {
         if ((await actions.saveDisk(parseKey(dialog.key).path)) === 'saved') actions.close(dialog.key, { discard: true });
       }} />`}
     ${dialog?.type === 'newLocked' &&
-    html`<${NewLockedDialog} where=${dialog.dir ? 'folder' : 'notes'} place=${dialog.dir ? placeOfPath(`${dialog.dir}/x`) : ''} onCreate=${(o) => actions.createLocked({ ...o, dir: dialog.dir })} onClose=${() => setDialog(null)} />`}
+    html`<${NewLockedDialog} where=${dialog.dir ? 'folder' : 'notes'} place=${dialog.dir ? placeOfPath(`${dialog.dir}/x`) : ''} vault=${Boolean(dialog.vault)} onCreate=${(o) => actions.createLocked({ ...o, dir: dialog.dir, vault: Boolean(dialog.vault) })} onClose=${() => setDialog(null)} />`}
+    ${dialog?.type === 'passwordGen' &&
+    html`<${PasswordGeneratorDialog} options=${settings.passwordGen} onOptions=${(o) => saveSettings({ passwordGen: o })} vaultOpen=${openVaults().length > 0}
+      canInsert=${Boolean(activeKey && !activeCompare && !textGone && !vaultShown && !docShown && !diagramShown)}
+      insertWhy=${!activeKey || activeCompare || textGone || vaultShown ? 'Open a text file first' : isPrivateKey(activeKey) ? 'At the cursor (this file is private: locked or encrypted)' : 'At the cursor. This file is not encrypted: a vault keeps passwords safer'}
+      onCopy=${(p) => actions.copySecret(p)} onInsert=${(p) => (setDialog(null), hostRef.current?.insertAtCursor(p, p.length), hostRef.current?.focus())} onKeep=${actions.passwordToVault} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'lockFile' &&
     html`<${LockFileDialog} name=${dialog.name} kind=${dialog.kind} binName=${binName()} forGood=${isAndroidApp()} onLock=${(o) => actions.lockExisting({ ...o, key: dialog.key, path: dialog.path })} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'lockPassword' &&

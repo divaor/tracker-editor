@@ -165,6 +165,22 @@ test('a text from elsewhere: opened with the key held, else the tab locks', asyn
   assert.equal(lost.at(-1)[1], 'unlocked');
 });
 
+test('another copy of a locked file (a sync conflict’s) opens with the key held, else with its password', async () => {
+  const { locks } = setUp();
+  const made = await lockText('{"ours":1}', PW, FAST);
+  const id = store.create({ name: 'Passwords.vault', text: made.text, open: false });
+  const key = fileKey(id);
+  await locks.unlock(key, PW);
+  const { key: cryptoKey, header } = await unlockText(made.text, PW);
+  const copy = (await locked.sealLocked(cryptoKey, header, '{"theirs":1}')).text;
+  assert.equal(await locks.openOther(key, copy), '{"theirs":1}', 'the same salt: the key held opens it');
+  const elsewhere = await lockText('{"phone":1}', PW, FAST);
+  await assert.rejects(locks.openOther(key, elsewhere.text), (err) => err.code === 'other-password');
+  assert.equal(await locks.openOther(key, elsewhere.text, PW), '{"phone":1}');
+  await assert.rejects(locks.openOther(key, elsewhere.text, 'wrong'), (err) => err.code === 'wrong-password');
+  await assert.rejects(locks.openOther(fileKey('nope'), copy), /Open it/);
+});
+
 test('a plain tab whose file became locked elsewhere lets go of its plain text', async () => {
   const { locks, host } = setUp();
   const id = store.create({ name: 'was-plain.txt', text: 'plain', open: false });

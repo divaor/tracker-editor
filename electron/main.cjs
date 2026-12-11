@@ -2093,7 +2093,7 @@ ipcMain.handle('archive:stop', guard((_e, id) => {
 // Files) can paste them, with their paths as text; `clipStamp` recognizes them when they
 // are pasted back here.
 let clipStamp = null;
-const rawFormat = (format) => `electron application/osclipboard;format="${format}"`;
+const { rawFormat, writeSecret } = require('./secretClip.cjs');
 // The paths come on stdin (base64 of JSON, so any name survives the console's code page and
 // a long list is not limited by the command line).
 const fileClipboardScript = (cut, stamp) => `
@@ -3944,6 +3944,38 @@ ipcMain.handle('clip:skip-next', guard(() => {
   clipSkipUntil = Date.now() + 3000;
 }));
 
+// A password copied from a vault or the generator (passwords.js, 0.64): written here with the
+// formats that keep it out of clipboard histories (Windows' Win+V history and its cloud clipboard,
+// macOS managers that honor nspasteboard.org's ConcealedType, KDE's Klipper) and out of ours, and
+// taken off again after `seconds` while the clipboard still holds it (also when the app quits).
+let secretClip = null; // { id, text, timer }
+async function clearSecretClip(only = null) {
+  const s = secretClip;
+  if (!s || (only && only !== s.id)) return false;
+  clearTimeout(s.timer);
+  secretClip = null;
+  try {
+    if ((await clipboard.readText()) !== s.text) return false;
+    lastClip = '';
+    await clipboard.writeText('');
+    return true;
+  } catch {
+    return false;
+  }
+}
+ipcMain.handle('clip:secret', guard(async (_e, text, seconds) => {
+  if (typeof text !== 'string' || !text || text.length > 10000) return null;
+  await clearSecretClip();
+  // Our history's watcher sees no new copy.
+  lastClip = text;
+  await writeSecret(clipboard, ClipboardItem, text);
+  const id = crypto.randomBytes(6).toString('hex');
+  const after = Math.max(0, Math.min(3600, Math.floor(Number(seconds) || 0)));
+  secretClip = { id, text, timer: after ? setTimeout(() => clearSecretClip(id), after * 1000) : null };
+  return { id, seconds: after };
+}));
+ipcMain.handle('clip:secret-clear', guard(() => clearSecretClip()));
+
 // ---- Closing: let the app save and sync first --------------------------------
 
 ipcMain.on('app:close-ready', (event) => {
@@ -4162,6 +4194,9 @@ function buildMenu() {
       submenu: [
         item('New File', 'CmdOrCtrl+N', 'new'),
         item('New Locked File…', undefined, 'locked-new'),
+        item('Passwords', undefined, 'passwords-open'),
+        item('New Password Vault…', undefined, 'passwords-new'),
+        item('Generate a Password…', undefined, 'password-generate'),
         item('Open a File…', 'CmdOrCtrl+P', 'quick-open'),
         item('Open File (Edit in Place)…', 'CmdOrCtrl+O', 'disk-open'),
         item('Open Folder…', undefined, 'folder-open'),
@@ -4449,6 +4484,7 @@ app.on('before-quit', () => {
 });
 
 app.on('will-quit', () => {
+  clearSecretClip();
   globalShortcut.unregisterAll();
   serverCli?.stop();
   remote.disconnectAll();

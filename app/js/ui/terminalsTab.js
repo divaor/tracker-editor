@@ -42,7 +42,7 @@ export function SaveTerminalSessionDialog({ id, actions, onClose }) {
       <button type="submit" form="save-terminal-session" class="btn primary"><${Icon} name="star" size=${15} />${taken ? 'Replace it' : 'Save'}</button>`}>
     <form id="save-terminal-session" class="fields" onSubmit=${save}>
       <label class="field"><span class="field-label">Name</span>
-        <input value=${name} autofocus spellcheck="false" maxLength="60" onInput=${(e) => setName(e.currentTarget.value)} /></label>
+        <input value=${name} autofocus spellcheck=${false} maxLength="60" onInput=${(e) => setName(e.currentTarget.value)} /></label>
       <label class="terminal-session-check"><input type="checkbox" checked=${runAgain} onChange=${(e) => setRunAgain(e.currentTarget.checked)} /><span>Run the logins (ssh…) its terminals are running again by itself when it opens</span></label>
     </form>
     ${taken && html`<p class="notice"><${Icon} name="alert" size=${15} /><span>A saved session is called “${taken.name}” already: it is replaced.</span></p>`}

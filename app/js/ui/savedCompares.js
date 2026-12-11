@@ -36,7 +36,7 @@ export function SaveCompareDialog({ id, actions, onClose }) {
       <button type="submit" form="save-compare" class="btn primary"><${Icon} name="star" size=${15} />Save</button>`}>
     <form id="save-compare" class="fields" onSubmit=${save}>
       <label class="field"><span class="field-label">Name</span>
-        <input value=${name} autofocus spellcheck="false" onInput=${(e) => setName(e.currentTarget.value)} /></label>
+        <input value=${name} autofocus spellcheck=${false} onInput=${(e) => setName(e.currentTarget.value)} /></label>
     </form>
     <p class="muted small saved-compare-sides">${describe(record)}</p>
     <p class="muted small">It opens again from the tab list (▾ at the end of the tabs), Ctrl+Shift+P (Open a saved comparison) or Folders’ ⋯, and reads both sides fresh.</p>

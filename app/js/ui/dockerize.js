@@ -233,11 +233,11 @@ export function DockerizeDialog({ dir, fromFile = false, canAsk = false, actions
 
       <div class="field-grid dkz-grid">
         <${Field} label="Image name" hint="Also the name of the service and of the Compose project">
-          <input value=${opts.name} spellcheck="false" autocomplete="off" aria-invalid=${/image name/.test(problem)} onInput=${(e) => set({ name: e.currentTarget.value.trim().toLowerCase() })} />
+          <input value=${opts.name} spellcheck=${false} autocomplete="off" aria-invalid=${/image name/.test(problem)} onInput=${(e) => set({ name: e.currentTarget.value.trim().toLowerCase() })} />
         </${Field}>
         ${versionLabel &&
         html`<${Field} label=${versionLabel} hint=${`From ${project.versionFrom}`}>
-          <input value=${opts.version} spellcheck="false" autocomplete="off" onInput=${(e) => set({ version: e.currentTarget.value.trim() })} />
+          <input value=${opts.version} spellcheck=${false} autocomplete="off" onInput=${(e) => set({ version: e.currentTarget.value.trim() })} />
         </${Field}>`}
         <${Field} label="Port on this computer" hint=${`Open it at http://localhost:${opts.hostPort || '…'}${fixed ? ` (${project.kind === 'php' ? 'Apache' : 'nginx'} listens on 8080 inside)` : ''}`}>
           <input value=${opts.hostPort} inputmode="numeric" autocomplete="off" aria-invalid=${/ports/.test(problem)} onInput=${(e) => set({ hostPort: e.currentTarget.value.trim() })} />
@@ -249,11 +249,11 @@ export function DockerizeDialog({ dir, fromFile = false, canAsk = false, actions
         ${project.start !== null &&
         project.start !== undefined &&
         html`<${Field} label="Start command" hint="What the container runs" wide=${true}>
-          <input value=${opts.start} spellcheck="false" autocomplete="off" class="dkz-mono" aria-invalid=${/start command/.test(problem)} onInput=${(e) => set({ start: e.currentTarget.value })} />
+          <input value=${opts.start} spellcheck=${false} autocomplete="off" class="dkz-mono" aria-invalid=${/start command/.test(problem)} onInput=${(e) => set({ start: e.currentTarget.value })} />
         </${Field}>`}
         ${project.out &&
         html`<${Field} label="Built files" hint="The folder the build writes the site to" wide=${true}>
-          <input value=${opts.out} spellcheck="false" autocomplete="off" class="dkz-mono" onInput=${(e) => set({ out: e.currentTarget.value.trim() })} />
+          <input value=${opts.out} spellcheck=${false} autocomplete="off" class="dkz-mono" onInput=${(e) => set({ out: e.currentTarget.value.trim() })} />
         </${Field}>`}
       </div>
       ${problem && html`<p class="small error-text" role="alert">${problem}</p>`}

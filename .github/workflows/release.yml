@@ -90,6 +90,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: npx electron scripts/windows-shortcuts-check.cjs
+      # A copied password kept out of Win+V's history and the cloud clipboard (electron/secretClip.cjs), as Windows itself reads it.
+      - name: Clipboard for passwords
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: bash
+        run: npx electron scripts/windows-clipboard-check.cjs
       # Save as administrator the whole way through Start-Process -Verb RunAs (electron/elevate.cjs).
       - name: Save as administrator
         if: runner.os == 'Windows'

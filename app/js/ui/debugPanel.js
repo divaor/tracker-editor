@@ -103,7 +103,7 @@ function Watch({ run, watches, actions }) {
       </div>`;
     })}
     <form class="debug-watch-add" onSubmit=${add}>
-      <input value=${text} onInput=${(e) => setText(e.currentTarget.value)} placeholder="An expression to watch" aria-label="An expression to watch" spellcheck="false" autocomplete="off" />
+      <input value=${text} onInput=${(e) => setText(e.currentTarget.value)} placeholder="An expression to watch" aria-label="An expression to watch" spellcheck=${false} autocomplete="off" />
     </form>
   </div>`;
 }
@@ -168,7 +168,7 @@ function Console({ dbg, run }) {
     </div>
     <form class="debug-console-in" onSubmit=${submit}>
       <span class="debug-prompt" aria-hidden="true">›</span>
-      <input value=${text} disabled=${!live} onInput=${(e) => setText(e.currentTarget.value)} onKeyDown=${onKey} placeholder=${live ? (run.status === 'paused' ? 'Evaluate in the frame shown (↑ ↓: earlier ones)' : 'Evaluate (pause to use the frame’s variables)') : 'Not running'} aria-label="Evaluate an expression" spellcheck="false" autocomplete="off" />
+      <input value=${text} disabled=${!live} onInput=${(e) => setText(e.currentTarget.value)} onKeyDown=${onKey} placeholder=${live ? (run.status === 'paused' ? 'Evaluate in the frame shown (↑ ↓: earlier ones)' : 'Evaluate (pause to use the frame’s variables)') : 'Not running'} aria-label="Evaluate an expression" spellcheck=${false} autocomplete="off" />
     </form>
   </div>`;
 }
@@ -225,7 +225,7 @@ export function BreakpointDialog({ field, path, line, value = '', onSave, onClos
       <button type="submit" form="breakpoint-field" class="btn primary">${text.trim() || !value ? 'Save' : 'Clear it'}</button>`}>
     <form id="breakpoint-field" onSubmit=${submit}>
       <label class="field"><span class="field-label">${f.label}</span>
-        <input ref=${input} value=${text} onInput=${(e) => setText(e.currentTarget.value)} placeholder=${f.placeholder} spellcheck="false" autocomplete="off" />
+        <input ref=${input} value=${text} onInput=${(e) => setText(e.currentTarget.value)} placeholder=${f.placeholder} spellcheck=${false} autocomplete="off" />
       </label>
       <p class="muted small">${f.hint} Empty: none.</p>
     </form>

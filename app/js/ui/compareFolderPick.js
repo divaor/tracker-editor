@@ -386,7 +386,7 @@ export function CompareFolderDialog({ other = '', side = 'right', panes = false,
     <div class="cfp-top">
       <div class="cfp-filter">
         <${Icon} name="search" size=${15} />
-        <input type="search" value=${filter} placeholder="Filter the folders shown" aria-label="Filter the folders shown" spellcheck="false"
+        <input type="search" value=${filter} placeholder="Filter the folders shown" aria-label="Filter the folders shown" spellcheck=${false}
           onInput=${(e) => setFilter(e.currentTarget.value)}
           onKeyDown=${(e) => {
             if (e.key === 'Escape' && filter) {
@@ -435,7 +435,7 @@ export function CompareFolderDialog({ other = '', side = 'right', panes = false,
         <select value=${typedServer} aria-label="Server" onChange=${(e) => (setSrv(e.currentTarget.value), setPath(''), setSuggest([]))}>
           ${servers().map((c) => html`<option value=${c.id}>${c.name}</option>`)}
         </select>
-        <input ref=${pathField} value=${path} list="cfp-paths" placeholder="/var/www/site" aria-label="Path on the server" spellcheck="false"
+        <input ref=${pathField} value=${path} list="cfp-paths" placeholder="/var/www/site" aria-label="Path on the server" spellcheck=${false}
           onFocus=${startTyping} onInput=${(e) => setPath(e.currentTarget.value)} />
         <datalist id="cfp-paths">${suggest.map((s) => html`<option value=${s} />`)}</datalist>
         <button type="submit" class="btn sm" disabled=${!path.trim() || Boolean(busy)}>${busy === 'path' ? 'Checking…' : panes ? 'Use it' : 'Compare'}</button>
