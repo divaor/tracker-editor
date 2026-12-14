@@ -102,6 +102,25 @@ The app keeps its own data, apart from the web app in the phone's browser: to ha
 2. Install it: Android ⋮ → **Install app**; iPhone Share → **Add to Home Screen**.
 3. To send text or files from other apps to the editor (Android), use their **Share** button and pick **Tinta**. If it isn't listed, remove the app from the home screen and install it again.
 
+### Use your computer from your phone (desktop + phone)
+
+Tinta on your phone (the Android app, or the web app in the phone's browser) can open your computer's Tinta: its folders and files, terminals that run there, Git, finding in folders, comparing. It works from anywhere, as long as Tinta is open on the computer (in the tray is enough).
+
+**On the computer:** Settings → **Use this computer from your phone** → **Allow phones I pair to use this computer**. Then pick a way for the phone to reach it:
+
+- **Through Tailscale** (recommended): install Tailscale on the computer and on the phone, signed in to the same account. In Settings, **Set it up** asks Tailscale to give this computer's address to your devices only (it runs `tailscale serve`). HTTPS certificates must be on in your tailnet (Tailscale's admin console → DNS).
+- **Through your relay**, for networks where Tailscale cannot run: a small Worker on your own Cloudflare account passes the messages and cannot read them. Deploy it once with the **Deploy Tinta relay** workflow (repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, the same as Rumbo's connector), paste its address (`https://tinta-relay.<you>.workers.dev`) and **Claim it**: the first Tinta to claim a relay owns it. Another computer of yours can use the same relay with the key Settings shows.
+
+**Pair the phone:** **Pair a phone…** shows a QR code. Scan it with the phone's camera: Tinta's web app opens; tap **Pair**, then **Allow** in the question the computer shows. The code works once, for ten minutes. In the Android app, paste the link instead: Settings → **Use a computer from here** → *Or paste a pairing link*.
+
+**Use it:** on the phone, Settings → **Use a computer from here** → **Open**. The page becomes that computer's: the status bar shows its name (green when connected, "through the relay" when it goes that way), Folders shows its folders, the terminal's **+** opens a shell there, and files open and save there. Questions the computer would ask in a dialog (going up past a folder, trusting a project, picking a folder) are asked on the phone, with a folder browser of the computer. Your notes in My files sync as usual. Tap the computer's name in the status bar to go **back to this device**.
+
+**Terminals are shared:** a terminal opened from the phone keeps running on the computer when the phone goes away, and the computer's window can join it (terminal **+** → *Running here: join it*), and the other way round: both see the output and can type, and the terminal takes the size of whoever typed last. Closing a joined terminal's tab leaves it running for the other.
+
+**What stays on the computer:** its secrets and tokens, its model settings, its clipboard, typing into other windows, saving as administrator and its own server connections are not reachable from the phone. A file "opened with its program" comes to the phone as a download.
+
+**Security:** each phone gets its own key when you allow it; everything between them is encrypted end to end (AES-256-GCM, new keys for each connection), whichever way it goes. Remove a phone in the computer's Settings and it is disconnected at once. A paired phone can do on the computer what this window can, including running commands: pair only your own devices, and check that your workplace allows remote access to a work computer.
+
 ### Your data: on this computer, or synced with GitHub
 
 **A new install keeps everything on this computer**, with nothing about syncing shown. On the desktop that is a data folder, `Documents/Tracker data`, which **Rumbo** on the same computer shares: its projects and tags are yours, its documents open here, and **Send to Rumbo** lands there at once. In the browser it is the browser's storage, shared with the tracker opened in the same browser. **Settings → Where your data is** says where (on the desktop, **Show the folder**; copying it is a backup). History is kept there too, for 180 days.
@@ -1453,6 +1472,8 @@ Settings → **Keys** (also **Help → Keys…** on the desktop, or **Keys** in 
 - **A mirror waits with "deleted here: delete on the server too?"**: click **Review** and choose.
 - **An upload or download left a file "changed … since it was checked"**: someone changed it while you were deciding. Upload or download it again: it is checked afresh.
 - **Undo left a file "changed since"**: it was changed again after the transfer, so Undo did not write over it. **Upload and download history…** → **Compare with the old one** shows the version it replaced.
+- **The phone cannot reach the computer** (Use a computer from here): Tinta must be open on the computer with **Use this computer from your phone** on. Through Tailscale, the phone must be signed in to Tailscale (its VPN on) and Settings on the computer must say *Your devices reach this computer at …*; Chrome may ask once to let the page reach devices on your network: allow it. Through the relay, Settings must say *Connected to the relay*; a network that blocks it shows why there. The status bar's name turns green once connected; tap it to try again or go back to this device.
+- **"Does not know this device any more"**: the computer removed this phone, or it was paired again elsewhere. Pair again from the computer's Settings.
 
 ---
 

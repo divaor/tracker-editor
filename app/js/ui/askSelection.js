@@ -9,7 +9,7 @@ import { APP_VERSION } from '../version.js';
 import { toast } from './components.js';
 import { isMac } from './help.js';
 import { Icon } from './icons.js';
-import { isAndroidApp, isDesktopApp } from '../platform.js';
+import { isAndroidApp, isDesktopApp, isRemoteMode } from '../platform.js';
 import { chatPreview, chatTitle, chatToResume, fitTurns, historyBudget, keptAction, keptContext, leftOutNote, newChatId } from '../chats.js';
 import { chats } from '../chatStore.js';
 import { ChatButtons, ChatList, KeptNote, useChats } from './chats.js';
@@ -43,7 +43,7 @@ async function editorHelpFor(question, { file = null, trouble = false, budget } 
   return helpContext(question, await loadGuide(), {
     whole: !budget && !local,
     desktop: isDesktopApp(),
-    android: isAndroidApp(),
+    android: isAndroidApp() || isRemoteMode(),
     mac: isMac(),
     budget: budget ?? 7000,
     name: file?.name ?? '',

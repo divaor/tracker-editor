@@ -51,15 +51,18 @@ export const remoteRoot = (id) => `${REMOTE_SCHEME}${id}/`;
 /** A path on a server as the folders view addresses it. */
 export const toRemoteUri = (id, path) => `${REMOTE_SCHEME}${id}${path.startsWith('/') ? path : `/${path}`}`;
 
+const usedFromHere = () => globalThis.__tintaRemote?.name ?? '';
 export const KINDS = {
   synced: { label: 'My files', icon: 'cloud', hint: 'In your files: saved on this device and synced to your data repo.' },
   doc: { label: 'Rumbo', icon: 'paperclip', hint: 'A document attached to a tracker item: synced with the tracker.' },
   disk: {
+    // A page using a computer from another device (remoteApp.js): that computer, by its name.
     get label() {
-      return android() ? 'This device' : 'This computer';
+      return usedFromHere() || (android() ? 'This device' : 'This computer');
     },
     icon: 'disk',
     get hint() {
+      if (usedFromHere()) return `A file on ${usedFromHere()}, edited where it is from this device: not synced.`;
       return android() ? 'A file on this device, edited where it is: not synced.' : 'A file on this computer, edited where it is: not synced.';
     },
   },

@@ -29,6 +29,8 @@ const files = [
   { from: 'node_modules/htm/preact/standalone.module.js', to: 'preact-htm.js', pkg: 'htm' },
   { from: 'node_modules/marked/lib/marked.esm.js', to: 'marked.js', pkg: 'marked' },
   { from: 'node_modules/dompurify/dist/purify.es.mjs', to: 'purify.js', pkg: 'dompurify' },
+  // The pairing QR code (Use this computer from your phone).
+  { from: 'node_modules/qrcode-generator/dist/qrcode.mjs', to: 'qrcode.js', pkg: 'qrcode-generator' },
 ];
 
 const pkgInfo = async (pkg) => JSON.parse(await readFile(path.join(root, 'node_modules', pkg, 'package.json'), 'utf8'));

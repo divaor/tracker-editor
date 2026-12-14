@@ -6,6 +6,8 @@ import { dropIndex, rightClickDoes, rightClickPastes, tabName } from '../termina
 import {
   activeTerminal,
   attach,
+  joinTerminal,
+  otherTerminals,
   clearTerminal,
   closeTerminal,
   copyFromTerminal,
@@ -222,6 +224,21 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
     window.addEventListener('linux:changed', look);
     return () => window.removeEventListener('linux:changed', look);
   }, []);
+  // Terminals running on this computer that this page does not show (this window's from a phone,
+  // a phone's from here): New terminal offers to join them.
+  const [others, setOthers] = useState([]);
+  useEffect(() => {
+    if (!window.desktop?.terminal?.list) return undefined;
+    let soon = null;
+    const look = () => otherTerminals().then(setOthers);
+    look();
+    const timer = setInterval(look, 8000);
+    const off = onTerminals(() => {
+      clearTimeout(soon);
+      soon = setTimeout(look, 400);
+    });
+    return () => (clearInterval(timer), clearTimeout(soon), off());
+  }, []);
   const list = terminals(host);
   const current = activeTerminal(host);
   // A phone shows one terminal at a time, whatever the split.
@@ -292,6 +309,19 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
     ...sftp.map((c) => ({ label: connLabel(c), hint: connDetail(c), icon: connIcon(c), run: () => open(c.id) })),
     { label: sftp.length ? 'Connect to a new server…' : 'Connect to a server…', icon: 'plus', hint: 'SSH: a terminal there, its files in Folders', run: () => actions.connectTerminalServer(current, null, { host }) },
     ...(host === PANEL ? [{ separator: true }, { key: 'tabs-new', label: 'Open a Terminals tab', icon: 'terminal', hint: 'Full size, several terminals; it comes back as it was (Ctrl+Shift+`)', run: () => actions.openTerminalsTab() }] : []),
+    ...(others.length
+      ? [
+          { separator: true },
+          { heading: true, label: 'Running here: join it', key: 'h-others' },
+          ...others.map((t) => ({
+            key: `join-${t.id}`,
+            label: t.name || t.label || 'Terminal',
+            icon: 'terminal',
+            hint: [t.cwd, t.by === 'this computer' ? 'Opened on this computer' : `Opened from ${t.by}`, t.watchers ? `${t.watchers} showing it` : 'Nobody is showing it'].filter(Boolean).join(' · '),
+            run: () => joinTerminal(t, { host }),
+          })),
+        ]
+      : []),
     ...(savedSessionItems(actions).length ? [{ separator: true }, ...savedSessionItems(actions)] : []),
     ...(host === PANEL ? againItems(actions) : []),
   ];

@@ -1,9 +1,12 @@
 // Tiny async key-value store on IndexedDB, falling back to localStorage when
 // IndexedDB is unavailable (some private browsing modes).
 
-const DB_NAME = 'tracker-editor';
+// Using a computer from this device (remoteApp.js): a store of its own, so the computer's files
+// and tabs never mix with this device's.
+const REMOTE_ID = globalThis.__tintaRemote?.id ?? '';
+const DB_NAME = REMOTE_ID ? `tracker-editor@${REMOTE_ID}` : 'tracker-editor';
 const STORE = 'kv';
-const LS_PREFIX = 'editor.kv.';
+const LS_PREFIX = REMOTE_ID ? `editor.kv@${REMOTE_ID}.` : 'editor.kv.';
 
 let dbPromise = null;
 

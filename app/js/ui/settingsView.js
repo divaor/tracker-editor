@@ -1,6 +1,7 @@
 import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { KeysCard } from './keysCard.js';
 import { TintaCommandSection } from './tintaCommand.js';
+import { ComputersCard, RemoteHostCard } from './remoteAccess.js';
 import { localShells } from '../terminals.js';
 import { rightClickPastes } from '../terminalTabs.js';
 import { clampTerminalFont, MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, TERMINAL_FONT } from '../terminalInput.js';
@@ -30,7 +31,7 @@ import { Icon } from './icons.js';
 import { KINDS } from '../where.js';
 import { COLOR_MODES } from './tabViews.js';
 import { looksLikeVisionModel } from '../ocr.js';
-import { isAndroidApp, isDesktopApp } from '../platform.js';
+import { isAndroidApp, isDesktopApp, isRemoteMode } from '../platform.js';
 import { idleMinutesOf } from '../locked.js';
 import { useChats } from './chats.js';
 import { chats } from '../chatStore.js';
@@ -1217,12 +1218,14 @@ export function SettingsView({ settings, sync, actions }) {
     <${ReadAloudCard} settings=${settings} actions=${actions} />
     ${window.desktop?.typing && html`<${TypingCard} settings=${settings} />`}
     ${window.desktop?.prefs && html`<${DesktopCard} settings=${settings} actions=${actions} />`}
+    ${window.desktop?.remoteHost && html`<${RemoteHostCard} />`}
+    ${(!isDesktopApp() || isRemoteMode()) && html`<${ComputersCard} />`}
     ${dictationSupported() && html`<${DictationCard} settings=${settings} />`}
     <${EncryptionCard} actions=${actions} />
     <${LockedCard} settings=${settings} actions=${actions} />
       <${PasswordsCard} settings=${settings} actions=${actions} />
     <${DataCard} actions=${actions} />
-    <p class="muted small about">Tinta ${APP_VERSION} · ${isAndroidApp() ? 'Android app' : window.desktop ? `Desktop app (Electron ${window.desktop.versions?.electron ?? ''})` : 'Web app'} · <a href="https://github.com/divaor/tracker-editor" target="_blank" rel="noopener">Source</a></p>
+    <p class="muted small about">Tinta ${APP_VERSION} · ${isRemoteMode() ? `Using ${window.desktop.remoteComputer.name} from here` : isAndroidApp() ? 'Android app' : window.desktop ? `Desktop app (Electron ${window.desktop.versions?.electron ?? ''})` : 'Web app'} · <a href="https://github.com/divaor/tracker-editor" target="_blank" rel="noopener">Source</a></p>
     ${window.desktop?.android?.sendLog &&
     html`<p class="muted small about">Something not working? <button type="button" class="btn link" onClick=${() => window.desktop.android.sendLog().catch((err) => actions.toast(err.message, { kind: 'error' }))}>Send a log</button> (also in the app icon's long-press menu). It has file paths and server names, never passwords or the text of your files.</p>`}
   </div>`;

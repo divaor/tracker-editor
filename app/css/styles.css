@@ -18344,3 +18344,173 @@ html[data-native='android'] body:has(.edit-bar) .toasts {
   align-items: center;
   margin-bottom: 10px;
 }
+
+/* ---- Using a computer from a phone (0.66; ui/remoteAccess.js) ---- */
+.remote-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 4px;
+  font-size: 0.95rem;
+}
+.remote-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+.remote-row .grow,
+.remote-devices .grow,
+.remote-picker-head .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.remote-devices {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.remote-devices li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.remote-devices li small {
+  display: block;
+}
+.remote-key {
+  word-break: break-all;
+  user-select: all;
+}
+.pair-qr {
+  display: grid;
+  place-items: center;
+  margin: 10px auto;
+}
+.pair-qr .qr-code {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.pair-qr.expired {
+  opacity: 0.25;
+}
+.pair-steps {
+  margin: 0 0 6px;
+  padding-left: 20px;
+}
+.pair-with p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.center {
+  text-align: center;
+}
+.pre-wrap {
+  white-space: pre-wrap;
+}
+.status-remote {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin-right: 6px;
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  color: var(--text);
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+}
+.status-remote.tone-ok {
+  background: color-mix(in srgb, var(--done) 22%, transparent);
+}
+.status-remote.tone-error {
+  background: color-mix(in srgb, var(--danger, #d33) 22%, transparent);
+}
+.status-remote-state {
+  opacity: 0.75;
+}
+@container (max-width: 720px) {
+  .status-remote-state {
+    display: none;
+  }
+}
+.remote-notice {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--safe-top, 0px) + 8px);
+  transform: translateX(-50%);
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.remote-notice > span {
+  flex: 1 1 200px;
+}
+.remote-picker .modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.remote-picker-head,
+.remote-picker-roots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.remote-picker-head code {
+  overflow-wrap: anywhere;
+}
+.remote-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(52vh, 420px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.remote-picker-list li button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.remote-picker-list li button span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.remote-picker-list li button:hover,
+.remote-picker-list li button.on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.remote-picker-list li.muted {
+  padding: 10px;
+}

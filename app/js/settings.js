@@ -3,7 +3,21 @@
 import { DEFAULT_LLM_URL } from './llm.js';
 import { keySecret, LLM_KEY_SECRETS } from './providers.js';
 
-const KEY = 'editor.settings.v1';
+const BASE_KEY = 'editor.settings.v1';
+// Using a computer from this device (remoteApp.js): its own settings, begun from this device's
+// without the ones that name places here (folders, terminals, breakpoints…), which are the
+// computer's there.
+const REMOTE_ID = globalThis.__tintaRemote?.id ?? '';
+const KEY = REMOTE_ID ? `${BASE_KEY}@${REMOTE_ID}` : BASE_KEY;
+export const PLACE_SETTINGS = ['indentChosen', 'runCommands', 'terminalShell', 'terminalLast', 'terminalRecent', 'terminalSessions', 'folderProjects', 'folderColors', 'sidebarMode', 'folder', 'folderSections', 'folderCollapsed', 'folderFavorites', 'folderRecent', 'docBookmarks', 'breakpoints', 'debugWatches', 'savedCompares', 'previewScripts', 'floatFile', 'terminalSide'];
+/** This device's settings as the start of a computer's (remote mode). */
+export function settingsForRemote(saved) {
+  const out = { ...saved };
+  for (const k of PLACE_SETTINGS) delete out[k];
+  // Folders are what the computer is used for: the sidebar opens on them.
+  out.sidebarMode = 'folders';
+  return out;
+}
 const TOKEN_KEY = 'editor.token';
 
 function defaultDevice() {
@@ -266,7 +280,8 @@ export const DEFAULT_SETTINGS = {
 
 let settings = { ...DEFAULT_SETTINGS };
 try {
-  const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+  let saved = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+  if (!saved) saved = REMOTE_ID ? settingsForRemote(JSON.parse(localStorage.getItem(BASE_KEY) ?? '{}')) : {};
   settings = {
     ...DEFAULT_SETTINGS,
     ...saved,

@@ -1,0 +1,42 @@
+# Deploys Tinta's relay (relay/) to Cloudflare Workers, for using a computer from a phone when
+# Tailscale is not an option. Run it by hand from the Actions tab once these repository secrets
+# are set (the same values as the Rumbo connector's): CLOUDFLARE_API_TOKEN (a token with
+# "Edit Cloudflare Workers"), CLOUDFLARE_ACCOUNT_ID. Then give the relay's address in Tinta:
+# Settings → Use this computer from your phone → Relay.
+name: Deploy Tinta relay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Check secrets
+        run: |
+          missing=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if [ -z "${!name}" ]; then echo "::error::Repository secret $name is not set (the same values as the Rumbo connector's)"; missing=1; fi
+          done
+          exit $missing
+      - name: Deploy
+        run: |
+          npx --yes wrangler@4 deploy -c relay/wrangler.toml | tee deploy.log
+          url=$(grep -oE 'https://tinta-relay\.[A-Za-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          {
+            echo "### Tinta relay deployed"
+            echo
+            echo "Address: ${url:-https://tinta-relay.<your-workers-subdomain>.workers.dev}"
+            echo
+            echo "In Tinta on your computer: Settings → Use this computer from your phone → Relay: paste the address, then **Claim it**."
+          } >> "$GITHUB_STEP_SUMMARY"

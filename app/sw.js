@@ -7,7 +7,7 @@
 // builds made after scripts/drawio.mjs; files.json lists it) is neither: it runs in a frame
 // sandboxed without allow-same-origin, an opaque origin no service worker controls, so its
 // files come from the server (and the browser's HTTP cache) every time.
-const CACHE = 'editor-v0.65.0';
+const CACHE = 'editor-v0.66.0';
 const INBOX = 'editor-inbox'; // shared files waiting for the app (see js/inbox.js)
 const ASSETS = [
   './',
@@ -59,6 +59,10 @@ const ASSETS = [
   'js/comments.js',
   'js/commentView.js',
   'js/commentStore.js',
+  'js/remoteApp.js',
+  'js/remoteClient.js',
+  'js/remoteRelay.js',
+  'js/remoteWire.js',
   'js/commentActions.js',
   'js/comparePick.js',
   'js/compares.js',
@@ -154,6 +158,7 @@ const ASSETS = [
   'js/ui/chats.js',
   'js/ui/assistant.js',
   'js/ui/comments.js',
+  'js/ui/remoteAccess.js',
   'js/ui/compare.js',
   'js/ui/compareFolderPick.js',
   'js/ui/compareTab.js',
@@ -241,6 +246,7 @@ const ASSETS = [
   'vendor/marked.js',
   'vendor/preact-htm.js',
   'vendor/purify.js',
+  'vendor/qrcode.js',
   'js/terminalInput.js',
   'js/terminalTabs.js',
   'js/terminalSessions.js',

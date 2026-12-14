@@ -25,6 +25,11 @@ const shellIntegration = require('./shellIntegration.cjs');
 const shortcutRepair = require('./shortcutRepair.cjs');
 const cliCommand = require('./cliCommand.cjs');
 const tintaEdit = require('./tintaEdit.cjs');
+// Using this computer from a phone (0.66, remoteHost.cjs): every handler registered below is kept,
+// so a paired phone's page reaches the same ones (only those remoteWire.js allows). Before any
+// ipcMain.handle.
+const remoteHosting = require('./remoteHost.cjs');
+const ipcRegistry = remoteHosting.recordHandlers(ipcMain);
 
 const APP_DIR = path.join(__dirname, '..', 'app');
 // draw.io, fetched at build time (scripts/drawio.mjs): served to its sandboxed frame with CORS.
@@ -103,6 +108,17 @@ const guard = (handler) => (event, ...args) => {
   if (!fromApp(event)) throw new Error('Not allowed');
   return handler(event, ...args);
 };
+// A question a handler asks, for the page that asked: this computer's dialog, or, for a phone
+// using this computer (remoteHost.cjs), asked on the phone (a folder or file browsed there).
+const dialogFor = (event) =>
+  remoteHost?.isRemote(event?.sender)
+    ? remoteHost.dialogs(event.sender)
+    : {
+        showMessageBox: (options) => dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? mainWindow, options),
+        showOpenDialog: (options) => dialog.showOpenDialog(mainWindow, options),
+      };
+/** Only this computer's own window (not a phone using it). */
+const fromWindow = (event) => fromApp(event) && Boolean(mainWindow) && event.sender === mainWindow.webContents;
 
 ipcMain.handle('secret:get', guard((_e, key) => {
   if (!SECRET_KEYS.has(key)) throw new Error('Not allowed');
@@ -263,7 +279,7 @@ ipcMain.handle('disk:open-typed', guard(async (event, typed, opts = {}) => {
   const reachable = withFolder ? folders.allowedBy(allowedFolders, folder) : folders.allowedBy(allowedFolders, item.path) || (!item.dir && allowedFiles.has(item.path));
   if (!reachable) {
     const name = path.basename(item.path) || item.path;
-    const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? mainWindow, {
+    const { response } = await dialogFor(event).showMessageBox({
       type: 'question',
       buttons: ['Cancel', item.dir ? 'Show it' : 'Open it'],
       defaultId: 1,
@@ -953,7 +969,7 @@ ipcMain.handle('project:trust', guard(async (event, file) => {
   const remoteDir = isRemote(info.dir) ? remoteFiles.parseUri(info.dir) : null;
   const shown = remoteDir ? `${remote.connections().find((c) => c.id === remoteDir.id)?.name ?? 'A server'}: ${remoteDir.path}` : info.dir;
   const name = (remoteDir ? remoteDir.path : info.dir).split(/[\\/]/).filter(Boolean).pop() || shown;
-  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? mainWindow, {
+  const { response } = await dialogFor(event).showMessageBox({
     type: 'warning',
     buttons: ['Don’t allow', 'Allow it'],
     defaultId: 0,
@@ -1126,6 +1142,10 @@ ipcMain.handle('term:open', guard(async (event, connId, opts = {}) => {
       : await remote.openShell(String(connId), { cols, rows, cwd, keep: typeof opts.keep === 'string' ? opts.keep.slice(0, 40) : '' });
   const id = crypto.randomBytes(6).toString('hex');
   const sender = event.sender;
+  const info = { shell: stream.shell ?? 'posix', profile: stream.profile ?? '', label: stream.label ?? '', distro: stream.distro ?? '', integrated: Boolean(stream.integrated), nonce: stream.nonce ?? '' };
+  // Every page showing it gets its output (this window, a phone using this computer); the last
+  // output is kept so a page that joins later sees what came before.
+  const t = { id, stream, owner: sender, viewers: new Set([sender]), sizes: new Map([[sender, { cols, rows }]]), active: sender, size: { cols, rows }, history: '', connId: String(connId), cwd, name: '', opened: Date.now(), info, ended: false };
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let timer = null;
@@ -1133,7 +1153,10 @@ ipcMain.handle('term:open', guard(async (event, connId, opts = {}) => {
   const flush = () => {
     clearTimeout(timer);
     timer = null;
-    if (pending && !sender.isDestroyed()) sender.send('term:data', { id, data: pending });
+    if (!pending) return;
+    for (const v of t.viewers) if (!v.isDestroyed()) v.send('term:data', { id, data: pending });
+    t.history += pending;
+    if (t.history.length > 2 * TERMINAL_HISTORY) t.history = t.history.slice(-TERMINAL_HISTORY);
     pending = '';
   };
   const push = (chunk) => {
@@ -1147,33 +1170,117 @@ ipcMain.handle('term:open', guard(async (event, connId, opts = {}) => {
   stream.on('close', () => {
     pending += decoder.end();
     flush();
+    t.ended = true;
     terminals.delete(id);
-    if (!sender.isDestroyed()) sender.send('term:exit', { id, code });
+    for (const v of t.viewers) if (!v.isDestroyed()) v.send('term:exit', { id, code });
   });
-  terminals.set(id, { stream, sender });
+  terminals.set(id, t);
   watchTerminalPage(sender);
-  return { id, shell: stream.shell ?? 'posix', profile: stream.profile ?? '', label: stream.label ?? '', distro: stream.distro ?? '', integrated: Boolean(stream.integrated), nonce: stream.nonce ?? '' };
+  keepFewUnwatched();
+  return { id, ...info };
 }));
-// A page reloaded or closed: its shells end (once per page, not once per shell).
+// The last output a terminal keeps for a page that joins it later.
+const TERMINAL_HISTORY = 256 * 1024;
+// Terminals no page shows (a phone's, after it went away) keep running for it to come back; the
+// oldest go beyond this many.
+const MAX_UNWATCHED = 12;
+function keepFewUnwatched() {
+  const alone = [...terminals.values()].filter((t) => !t.viewers.size).sort((a, b) => a.opened - b.opened);
+  for (const t of alone.slice(0, Math.max(0, alone.length - MAX_UNWATCHED))) t.stream.close();
+}
+/** The terminal's size: that of the page typed in last (as tmux's "latest"). */
+function applyTerminalSize(t, viewer = t.active) {
+  const z = t.sizes.get(viewer);
+  if (!z || (z.cols === t.size.cols && z.rows === t.size.rows)) return;
+  t.size = z;
+  t.stream.setWindow(z.rows, z.cols, 0, 0);
+}
+function leaveTerminal(t, sender) {
+  if (!t.viewers.delete(sender)) return;
+  t.sizes.delete(sender);
+  if (t.active === sender) t.active = [...t.viewers][0] ?? null;
+  if (t.active) applyTerminalSize(t);
+}
+// A page reloaded or closed (once per page, not once per shell). This window's own shells end
+// with it, as always, unless a phone is in one now; a phone's keep running for it to come back to.
 const terminalPages = new WeakSet();
 function watchTerminalPage(sender) {
   if (terminalPages.has(sender)) return;
   terminalPages.add(sender);
-  const closeAll = () => {
-    for (const t of terminals.values()) if (t.sender === sender) t.stream.close();
+  const gone = () => {
+    for (const t of [...terminals.values()]) {
+      if (!t.viewers.has(sender)) continue;
+      leaveTerminal(t, sender);
+      if (t.owner === sender && !remoteHost?.isRemote(sender) && !t.viewers.size) t.stream.close();
+    }
+    keepFewUnwatched();
   };
-  sender.on('did-navigate', closeAll);
-  sender.once('destroyed', closeAll);
+  sender.on('did-navigate', gone);
+  sender.once('destroyed', gone);
 }
+// Keys from a page showing it; the size follows the page typed in.
 ipcMain.on('term:input', (event, id, data) => {
-  if (fromApp(event) && typeof data === 'string') terminals.get(id)?.stream.write(data);
+  if (!fromApp(event) || typeof data !== 'string') return;
+  const t = terminals.get(id);
+  if (!t || !t.viewers.has(event.sender)) return;
+  if (t.active !== event.sender) {
+    t.active = event.sender;
+    applyTerminalSize(t);
+  }
+  t.stream.write(data);
 });
-ipcMain.handle('term:resize', guard((_e, id, cols, rows) => {
-  terminals.get(id)?.stream.setWindow(clampInt(rows, 5, 200, 24), clampInt(cols, 20, 500, 100), 0, 0);
+ipcMain.handle('term:resize', guard((event, id, cols, rows) => {
+  const t = terminals.get(id);
+  if (!t || !t.viewers.has(event.sender)) return false;
+  t.sizes.set(event.sender, { cols: clampInt(cols, 20, 500, 100), rows: clampInt(rows, 5, 200, 24) });
+  if (t.active === event.sender || t.viewers.size === 1) applyTerminalSize(t, event.sender);
   return true;
 }));
-ipcMain.handle('term:close', guard((_e, id) => {
-  terminals.get(id)?.stream.close();
+ipcMain.handle('term:close', guard((event, id) => {
+  const t = terminals.get(id);
+  if (t?.viewers.has(event.sender)) t.stream.close();
+  return true;
+}));
+// The terminals running on this computer, for a page to join (Terminals → On this computer).
+ipcMain.handle('term:list', guard((event) =>
+  [...terminals.values()]
+    .filter((t) => !t.ended)
+    .map((t) => ({
+      id: t.id,
+      connId: t.connId,
+      label: t.info.label,
+      shell: t.info.shell,
+      name: t.name,
+      cwd: t.cwd,
+      opened: t.opened,
+      here: t.viewers.has(event.sender),
+      watchers: t.viewers.size,
+      by: remoteHost?.isRemote(t.owner) ? t.owner.deviceName || 'another device' : 'this computer',
+    }))
+));
+ipcMain.handle('term:attach', guard((event, id) => {
+  const t = terminals.get(String(id));
+  if (!t || t.ended) throw new Error('That terminal has ended.');
+  t.viewers.add(event.sender);
+  watchTerminalPage(event.sender);
+  // What came before, from a line's start.
+  let history = t.history.slice(-TERMINAL_HISTORY);
+  const cut = history.length === TERMINAL_HISTORY ? history.indexOf('\n') : -1;
+  if (cut >= 0) history = history.slice(cut + 1);
+  return { id: t.id, ...t.info, connId: t.connId, history, cols: t.size.cols, rows: t.size.rows, name: t.name, cwd: t.cwd };
+}));
+// A page stops showing it; it keeps running (unless nothing shows it and it was this window's).
+ipcMain.handle('term:detach', guard((event, id) => {
+  const t = terminals.get(String(id));
+  if (t) leaveTerminal(t, event.sender);
+  return true;
+}));
+// What a page calls a terminal and the folder its shell is in, for the other pages' lists.
+ipcMain.handle('term:describe', guard((event, id, { name, cwd } = {}) => {
+  const t = terminals.get(String(id));
+  if (!t || !t.viewers.has(event.sender)) return false;
+  if (typeof name === 'string') t.name = name.slice(0, 60);
+  if (typeof cwd === 'string' && cwd.length < 1000) t.cwd = cwd;
   return true;
 }));
 // While a terminal has the keys, the menu's shortcuts (Ctrl+W, Ctrl+N…) go to the shell.
@@ -1443,9 +1550,9 @@ function watchRemote(sender, uri, on) {
   return true;
 }
 
-ipcMain.handle('disk:open', guard(async (_e, opts = {}) => {
+ipcMain.handle('disk:open', guard(async (event, opts = {}) => {
   const title = typeof opts?.title === 'string' && opts.title.trim() ? opts.title.trim().slice(0, 80) : 'Open a file to edit in place';
-  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, { title, properties: opts?.single ? ['openFile'] : ['openFile', 'multiSelections'] });
+  const { canceled, filePaths } = await dialogFor(event).showOpenDialog({ title, properties: opts?.single ? ['openFile'] : ['openFile', 'multiSelections'] });
   if (canceled) return [];
   const out = [];
   for (const file of filePaths) {
@@ -1620,8 +1727,8 @@ ipcMain.handle('disk:show', guard((_e, file) => {
 
 // ---- Folders: browse and open files inside folders picked in the dialog ------
 
-ipcMain.handle('folder:pick', guard(async (_e, defaultPath) => {
-  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+ipcMain.handle('folder:pick', guard(async (event, defaultPath) => {
+  const { canceled, filePaths } = await dialogFor(event).showOpenDialog({
     title: 'Open a folder',
     defaultPath: typeof defaultPath === 'string' && defaultPath ? defaultPath : undefined,
     properties: ['openDirectory', 'createDirectory'],
@@ -1640,7 +1747,7 @@ ipcMain.handle('folder:roots', guard(() => allowedFolders.filter((f) => fs.exist
 ipcMain.handle('folder:allow-parent', guard(async (event, file) => {
   const dir = path.dirname(checkFile(file));
   if (folders.allowedBy(allowedFolders, dir)) return { dir };
-  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? mainWindow, {
+  const { response } = await dialogFor(event).showMessageBox({
     type: 'question',
     buttons: ['Cancel', 'Show it'],
     defaultId: 1,
@@ -1676,7 +1783,7 @@ ipcMain.handle('folder:allow-up', guard(async (event, dir, opts = {}) => {
       // "F:\", "/", "\\nas\share", your home folder, the phone's storage by its name.
       const named = (p) => (p === home ? 'your home folder' : /^\/(storage|sdcard)\b/.test(p) ? names.folderLabel(p) : p);
       const buttons = wide ? ['Go up', `Allow all of ${named(wide)}`, 'Cancel'] : ['Go up', 'Cancel'];
-      const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender) ?? mainWindow, {
+      const { response } = await dialogFor(event).showMessageBox({
         type: 'question',
         buttons,
         defaultId: 0,
@@ -1771,6 +1878,7 @@ function sendTransfer(job, now = false) {
     clearTimeout(job.timer);
     job.timer = null;
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('transfer:update', transferView(job));
+    remoteHost?.broadcast('transfer:update', transferView(job));
   };
   if (now) return send();
   if (!job.timer) job.timer = setTimeout(send, 250);
@@ -3451,7 +3559,11 @@ function loadPrefs() {
     projectTrust: projectSettings.cleanTrust(saved.projectTrust),
     // The floating file's window: on top or not, and where it was left.
     float: cleanFloat(saved.float),
+    // Using this computer from a phone (remoteHost.cjs): off until turned on.
+    remote: cleanRemote(saved.remote),
   };
+  // The computer's id and the relay's room are made once and kept.
+  if (!saved.remote?.id && process.versions.electron && !globalThis.__trackerAndroid) writeJson('prefs.json', prefs);
 }
 function cleanFloat(f) {
   const b = f?.bounds;
@@ -4531,6 +4643,270 @@ app.on('open-url', (event, url) => {
   openLink(url);
 });
 
+// ---- Using this computer from a phone (0.66; remoteHost.cjs, remoteWire.js, tailscale.cjs) -------
+// Off until turned on in Settings → Use this computer from your phone. Phones pair by a link (a QR
+// code) the person opens on them, and allow here in this computer's own dialog; each gets a key
+// (kept encrypted here, removable). Two routes, both carrying only ciphertext: this computer's
+// own address on 127.0.0.1 that Tailscale serves to your devices, and a relay (relay/worker.js)
+// on your Cloudflare account, whose socket this window holds. Not in the Android app.
+const tailscale = require('./tailscale.cjs').createTailscale();
+const REMOTE_WEB_APP = 'https://divaor.github.io/tracker-editor/';
+// Pages that may open this computer's own address: the web app, the Android app, a page served here for tests.
+const REMOTE_ORIGINS = ['https://divaor.github.io', 'https://localhost', /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
+const RELAY_KEY = 'remote-relay-key';
+// A relay's address: https, or plain http only on this computer (a relay run here, wrangler dev).
+const RELAY_URL = /^(https:\/\/[A-Za-z0-9.-]+(:\d+)?|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
+const remoteHere = () => Boolean(process.versions.electron) && !globalThis.__trackerAndroid;
+let remoteHost = null;
+let remoteWireModule = null;
+const remoteRelay = { connected: false, problem: '' };
+let remoteProblem = '';
+
+function cleanRemote(r = {}) {
+  const id = typeof r.id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(r.id) ? r.id : crypto.randomBytes(16).toString('base64url');
+  const room = typeof r.relay?.room === 'string' && /^[A-Za-z0-9_-]{43,64}$/.test(r.relay.room) ? r.relay.room : crypto.randomBytes(32).toString('base64url');
+  const url = typeof r.relay?.url === 'string' && RELAY_URL.test(r.relay.url.replace(/\/+$/, '')) ? r.relay.url.replace(/\/+$/, '') : '';
+  return {
+    enabled: Boolean(r.enabled),
+    id,
+    name: typeof r.name === 'string' ? r.name.trim().slice(0, 60) : '',
+    direct: { on: r.direct?.on !== false, port: Number.isInteger(r.direct?.port) && r.direct.port > 1024 && r.direct.port < 65536 ? r.direct.port : 0 },
+    relay: { url, room },
+  };
+}
+
+// Paired phones: their keys encrypted with the keychain (as the secrets are).
+let remoteDeviceCache = null;
+const remoteDevices = {
+  list() {
+    if (!remoteDeviceCache) {
+      const saved = readJson('remote-devices.json', { devices: [] });
+      remoteDeviceCache = (Array.isArray(saved.devices) ? saved.devices : []).flatMap((d) => {
+        if (typeof d?.id !== 'string' || typeof d.key !== 'string') return [];
+        let key = '';
+        try {
+          key = d.encrypted ? safeStorage.decryptString(Buffer.from(d.key, 'base64')) : d.key;
+        } catch {
+          return [];
+        }
+        return [{ id: d.id, name: String(d.name ?? ''), key, created: String(d.created ?? ''), seen: String(d.seen ?? ''), via: String(d.via ?? '') }];
+      });
+    }
+    return remoteDeviceCache.map((d) => ({ ...d }));
+  },
+  save(list) {
+    remoteDeviceCache = list.map((d) => ({ ...d }));
+    const enc = safeStorage.isEncryptionAvailable();
+    writeJson('remote-devices.json', {
+      devices: remoteDeviceCache.map((d) => ({ ...d, key: enc ? safeStorage.encryptString(d.key).toString('base64') : d.key, encrypted: enc })),
+    });
+  },
+};
+
+const remoteName = () => prefs.remote.name || os.hostname().replace(/\.local$/, '');
+const remoteInfo = () => ({ id: prefs.remote.id, name: remoteName(), platform: process.platform, version: app.getVersion(), home: os.homedir(), sep: path.sep });
+const relayWs = (url) => (url ? url.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') : '');
+
+async function remoteHostNow() {
+  if (remoteHost) return remoteHost;
+  remoteWireModule ??= await import(pathToFileURL(path.join(APP_DIR, 'js', 'remoteWire.js')).href);
+  remoteHost = remoteHosting.createRemoteHost({
+    registry: ipcRegistry,
+    wire: remoteWireModule,
+    devices: remoteDevices,
+    info: remoteInfo,
+    pageUrl: `${APP_ORIGIN}/remote`,
+    // A phone asks to pair: the person allows it here, in this computer's own dialog.
+    async confirmPair(name) {
+      showWindow();
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        message: `Allow “${name}” to use this computer?`,
+        detail: 'It will open files and folders here, run terminals and use Git, as this window can. You can remove it any time: Settings → Use this computer from your phone.',
+        buttons: ['Don’t allow', 'Allow'],
+        defaultId: 1,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1;
+    },
+    onChange: () => remoteChanged(),
+    log: (line) => console.log(line),
+  });
+  remoteHost.onRelayOut((msg) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('remote-host:relay-out', msg);
+  });
+  return remoteHost;
+}
+
+let remoteChangeTimer = null;
+function remoteChanged() {
+  clearTimeout(remoteChangeTimer);
+  remoteChangeTimer = setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('remote-host:changed');
+  }, 100);
+}
+
+/** Starts or stops what the settings say. */
+async function applyRemote() {
+  if (!remoteHere() || !prefs) return;
+  remoteProblem = '';
+  if (!prefs.remote.enabled) {
+    if (remoteHost) await remoteHost.stop();
+    remoteChanged();
+    return;
+  }
+  const host = await remoteHostNow();
+  if (prefs.remote.direct.on) {
+    try {
+      const want = prefs.remote.direct.port;
+      let port;
+      try {
+        port = await host.listenDirect(want, { origins: REMOTE_ORIGINS });
+      } catch (err) {
+        // The port it had is taken now: another one (Tailscale is pointed at it again).
+        if (!want || err.code !== 'EADDRINUSE') throw err;
+        port = await host.listenDirect(0, { origins: REMOTE_ORIGINS });
+      }
+      if (port !== want) {
+        prefs.remote.direct.port = port;
+        writeJson('prefs.json', prefs);
+      }
+    } catch (err) {
+      remoteProblem = `This computer’s address could not start: ${err.message}`;
+    }
+  } else await host.stopDirect();
+  remoteChanged();
+}
+
+async function remoteState() {
+  const r = prefs.remote;
+  const host = remoteHost;
+  const connected = new Map();
+  for (const p of host?.pages() ?? []) if (p.session) connected.set(p.device, (connected.get(p.device) ?? 0) + 1);
+  return {
+    available: remoteHere(),
+    enabled: r.enabled,
+    name: remoteName(),
+    customName: r.name,
+    direct: { on: r.direct.on, port: host?.directPort() || r.direct.port, listening: Boolean(host?.directPort()) },
+    relay: { url: r.relay.url, connected: remoteRelay.connected, problem: remoteRelay.problem, claimed: Boolean(getSecret(RELAY_KEY)) },
+    devices: remoteDevices.list().map(({ id, name, created, seen, via }) => ({ id, name, created, seen, via, connected: connected.get(id) ?? 0 })),
+    pairing: host?.pairing() ?? null,
+    problem: remoteProblem,
+    keychain: safeStorage.isEncryptionAvailable(),
+  };
+}
+
+ipcMain.handle('remote-host:state', async (event) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  return remoteState();
+});
+ipcMain.handle('remote-host:set', async (event, patch = {}) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  const r = prefs.remote;
+  if (typeof patch.enabled === 'boolean') r.enabled = patch.enabled;
+  if (typeof patch.name === 'string') r.name = patch.name.trim().slice(0, 60);
+  if (typeof patch.direct === 'boolean') r.direct.on = patch.direct;
+  if (typeof patch.relay === 'string') {
+    const url = patch.relay.trim().replace(/^wss:/, 'https:').replace(/^ws:/, 'http:').replace(/\/+$/, '');
+    if (url && !RELAY_URL.test(url)) throw new Error('A relay’s address looks like https://tinta-relay.you.workers.dev');
+    r.relay.url = url;
+    if (!url) remoteRelay.connected = false;
+  }
+  prefs.remote = cleanRemote(r);
+  writeJson('prefs.json', prefs);
+  await applyRemote();
+  return remoteState();
+});
+// A pairing link (shown as a QR code), working ten minutes for one phone.
+ipcMain.handle('remote-host:pair', async (event) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  if (!prefs.remote.enabled) throw new Error('Turn it on first.');
+  const host = await remoteHostNow();
+  const ts = prefs.remote.direct.on && host.directPort() ? await tailscale.state(host.directPort()).catch(() => null) : null;
+  const direct = ts?.served ? ts.url : '';
+  const relay = prefs.remote.relay.url && getSecret(RELAY_KEY) ? relayWs(prefs.remote.relay.url) : '';
+  if (!direct && !relay) throw new Error('Neither route is ready: set up Tailscale (Serve) or the relay first.');
+  const { token, expires } = host.startPairing();
+  const link = remoteWireModule.pairingLink(REMOTE_WEB_APP, { host: prefs.remote.id, name: remoteName(), platform: process.platform, token, direct, relay, room: relay ? prefs.remote.relay.room : '', expires });
+  return { link, expires, direct: Boolean(direct), relay: Boolean(relay) };
+});
+ipcMain.handle('remote-host:pair-stop', (event) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  remoteHost?.stopPairing();
+  return true;
+});
+ipcMain.handle('remote-host:remove', (event, id) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  if (remoteHost) remoteHost.removeDevice(String(id));
+  else remoteDevices.save(remoteDevices.list().filter((d) => d.id !== id));
+  remoteChanged();
+  return true;
+});
+ipcMain.handle('remote-host:tailscale', async (event) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  return tailscale.state(remoteHost?.directPort() || prefs.remote.direct.port);
+});
+ipcMain.handle('remote-host:serve', async (event, on) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  const port = remoteHost?.directPort();
+  if (on && !port) throw new Error('Turn on this computer’s address first.');
+  const r = on ? await tailscale.serve(port) : await tailscale.unserve();
+  if (!r.ok) throw new Error(r.problem);
+  remoteChanged();
+  return tailscale.state(port);
+});
+// The relay: the first Tinta to claim it with a key owns it (relay/worker.js); this computer keeps the key.
+ipcMain.handle('remote-host:relay-claim', async (event) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  const url = prefs.remote.relay.url;
+  if (!url) throw new Error('Give the relay’s address first.');
+  let key = getSecret(RELAY_KEY);
+  if (!key) key = crypto.randomBytes(32).toString('base64url');
+  let res;
+  try {
+    res = await net.fetch(`${url}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) });
+  } catch (err) {
+    throw new Error(`The relay cannot be reached from here: ${err.message}`);
+  }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 403) throw new Error('This relay belongs to another Tinta already. Use the relay key from that computer (Settings there), or deploy a relay of your own.');
+  if (!res.ok || !body.ok) throw new Error(body.error || `The relay answered ${res.status}.`);
+  setSecret(RELAY_KEY, key);
+  remoteChanged();
+  return true;
+});
+// Another computer of yours uses the same relay: its key, given there.
+ipcMain.handle('remote-host:relay-key', (event, key) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  if (typeof key === 'string') {
+    if (key && !/^[A-Za-z0-9_-]{43,64}$/.test(key)) throw new Error('That is not a relay key.');
+    setSecret(RELAY_KEY, key);
+    remoteChanged();
+    return true;
+  }
+  return getSecret(RELAY_KEY);
+});
+// The relay's socket lives in this window (Chromium's network: the system's proxy and certificates).
+ipcMain.handle('remote-host:relay-config', (event) => {
+  if (!fromWindow(event)) throw new Error('Not allowed');
+  const r = prefs.remote;
+  const key = getSecret(RELAY_KEY);
+  if (!remoteHere() || !r.enabled || !r.relay.url || !key) return null;
+  return { url: `${relayWs(r.relay.url)}/room/${r.relay.room}?side=host`, key };
+});
+ipcMain.on('remote-host:relay-in', (event, msg) => {
+  if (fromWindow(event)) remoteHost?.relayIn(msg);
+});
+ipcMain.on('remote-host:relay-state', (event, connected, problem) => {
+  if (!fromWindow(event)) return;
+  remoteRelay.connected = Boolean(connected);
+  remoteRelay.problem = typeof problem === 'string' ? problem.slice(0, 300) : '';
+  if (!connected) remoteHost?.relayLost();
+  remoteChanged();
+});
+
 app.whenReady().then(() => {
   protocol.handle('app', async (request) => {
     const { pathname } = new URL(request.url);
@@ -4565,6 +4941,7 @@ app.whenReady().then(() => {
   if (!mainWindow) createWindow();
   applyShellIntegration();
   applyCliCommand();
+  applyRemote().catch((err) => console.warn('remote', err));
   setTimeout(repairOldShortcuts, 3000);
   app.on('activate', showWindow);
 });
@@ -4579,6 +4956,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   clearSecretClip();
+  remoteHost?.stop().catch(() => {});
   globalShortcut.unregisterAll();
   serverCli?.stop();
   remote.disconnectAll();

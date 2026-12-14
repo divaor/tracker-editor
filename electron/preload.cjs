@@ -347,6 +347,11 @@ contextBridge.exposeInMainWorld('desktop', {
     input: (id, data) => ipcRenderer.send('term:input', id, data),
     resize: (id, cols, rows) => ipcRenderer.invoke('term:resize', id, cols, rows),
     close: (id) => ipcRenderer.invoke('term:close', id),
+    // The terminals running on this computer (this window's and a phone's), to join one.
+    list: () => ipcRenderer.invoke('term:list'),
+    attach: (id) => ipcRenderer.invoke('term:attach', id),
+    detach: (id) => ipcRenderer.invoke('term:detach', id),
+    describe: (id, what) => ipcRenderer.invoke('term:describe', id, what),
     // true while a terminal has the keys: the menu's shortcuts go to it.
     ownKeys: (own) => ipcRenderer.invoke('term:keys', own),
     onData(callback) {
@@ -515,6 +520,32 @@ contextBridge.exposeInMainWorld('desktop', {
       const listener = () => callback();
       ipcRenderer.on('clip:changed', listener);
       return () => ipcRenderer.removeListener('clip:changed', listener);
+    },
+  },
+  // Using this computer from a phone (0.66): Settings' controls, and the relay's socket, which
+  // this window holds (relayIn: a frame it got; onRelayOut: a frame to send).
+  remoteHost: {
+    state: () => ipcRenderer.invoke('remote-host:state'),
+    set: (patch) => ipcRenderer.invoke('remote-host:set', patch),
+    pair: () => ipcRenderer.invoke('remote-host:pair'),
+    stopPairing: () => ipcRenderer.invoke('remote-host:pair-stop'),
+    remove: (id) => ipcRenderer.invoke('remote-host:remove', id),
+    tailscale: () => ipcRenderer.invoke('remote-host:tailscale'),
+    serve: (on) => ipcRenderer.invoke('remote-host:serve', on),
+    claimRelay: () => ipcRenderer.invoke('remote-host:relay-claim'),
+    relayKey: (key) => ipcRenderer.invoke('remote-host:relay-key', key),
+    relayConfig: () => ipcRenderer.invoke('remote-host:relay-config'),
+    relayIn: (msg) => ipcRenderer.send('remote-host:relay-in', msg),
+    relayState: (connected, problem) => ipcRenderer.send('remote-host:relay-state', connected, problem),
+    onRelayOut(callback) {
+      const listener = (_event, msg) => callback(msg);
+      ipcRenderer.on('remote-host:relay-out', listener);
+      return () => ipcRenderer.removeListener('remote-host:relay-out', listener);
+    },
+    onChanged(callback) {
+      const listener = () => callback();
+      ipcRenderer.on('remote-host:changed', listener);
+      return () => ipcRenderer.removeListener('remote-host:changed', listener);
     },
   },
   closeReady: () => ipcRenderer.send('app:close-ready'),

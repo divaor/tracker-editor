@@ -1,3 +1,4 @@
+import { RemoteStatus } from './remoteAccess.js';
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { languageNames, PLAIN_TEXT } from '../editor.js';
 import { formatBytes, timeAgo } from '../format.js';
@@ -1083,6 +1084,7 @@ export function StatusBar({ recording, big, cursor, language, file, repo, disk, 
   const connection = srv && { connected: 'Connected', connecting: 'Connecting…', error: `Not connected: ${srv.status.error}`, disconnected: srv.status.error ? `Not connected: ${srv.status.error}` : 'Not connected' }[srv.status.state];
   const projectNow = projectStatus(project);
   return html`<footer class="statusbar">
+    <${RemoteStatus} />
     ${kind &&
     html`<span class="status-where kind-${kind}" title=${connection ? `${srv?.conn ? placeHint(srv.conn) : KINDS[kind].hint}\n${connection}` : kindHint(kind, isLocal())}>
       <${Icon} name=${srv?.conn ? connIcon(srv.conn) : KINDS[kind].icon} size=${13} /><span>${label}</span>${srv && html`<span class="conn-dot state-${srv.status.state}" aria-label=${connection} />`}

@@ -1,0 +1,24 @@
+# Tinta's relay (relay/worker.js): a Cloudflare Worker on your own account that passes encrypted
+# frames between your computer's Tinta and your phone. Deploy it with the "Deploy Tinta relay"
+# workflow (Actions), or from the repo root:
+#   npx wrangler@4 deploy -c relay/wrangler.toml
+# It keeps no secrets: the first Tinta to claim it (Settings → Use this computer from your phone)
+# owns it, and only a hash of that Tinta's key is stored.
+name = "tinta-relay"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "OWNER"
+class_name = "Owner"
+
+# SQLite-backed Durable Objects: on Workers' free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Owner"]

@@ -305,7 +305,11 @@ async function start(s) {
   try {
     const cols = s.term.cols || lastSize.cols;
     const rows = s.term.rows || lastSize.rows;
-    const { id, shell, profile, label, distro, integrated, nonce } = await bridge().open(s.connId, { cols, rows, cwd: s.cwd, ...(s.shellId ? { shell: s.shellId } : {}), ...(s.keep ? { keep: s.keep } : {}) });
+    const joining = s.attachTo;
+    const opened = joining ? await bridge().attach(joining) : await bridge().open(s.connId, { cols, rows, cwd: s.cwd, ...(s.shellId ? { shell: s.shellId } : {}), ...(s.keep ? { keep: s.keep } : {}) });
+    const { id, shell, profile, label, distro, integrated, nonce } = opened;
+    s.attachTo = null;
+    s.attached = Boolean(joining);
     clearTimeout(slow);
     const before = takeEarly(id);
     // Closed while it was starting: the shell ends right away.
@@ -328,7 +332,10 @@ async function start(s) {
     s.fixed = null;
     // A server's shell: the size it was given now is the one an old Windows server keeps.
     dropSizeCheck(s);
-    s.sizeCheck = s.connId !== 'local' ? sizeCheckFrom(markHere(s.term), { cols, rows }) : null;
+    s.sizeCheck = s.connId !== 'local' && !joining ? sizeCheckFrom(markHere(s.term), { cols, rows }) : null;
+    // Joined: what it showed before, then its size from here (it follows whoever types).
+    if (joining && opened.history) s.term.write(opened.history);
+    if (joining) bridge().resize(id, s.term.cols, s.term.rows);
     if (before?.data) s.term.write(before.data);
     if (before?.ended) {
       ended(s, before.code);
@@ -489,7 +496,7 @@ export function fitTerminalAgain(s) {
 /** A name for a terminal kept on a server (its tmux session there). */
 export const keptName = () => `te-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 8)}`;
 
-export async function openTerminal(connId, { cwd = '', label = 'Terminal', runner = false, shell = null, task = '', keep = '', host = PANEL, key = '', name = '', restore = null, offer = null, vars = null } = {}) {
+export async function openTerminal(connId, { cwd = '', label = 'Terminal', runner = false, shell = null, task = '', keep = '', host = PANEL, key = '', name = '', restore = null, offer = null, vars = null, attach = null } = {}) {
   if (!bridge()) throw new Error('Terminals work in the desktop app.');
   const { Terminal, FitAddon, SerializeAddon } = await load();
   wire();
@@ -521,6 +528,8 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     key: /^t[a-z0-9]{1,32}$/.test(key) && !byKey(key) ? key : `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     host, id: null, connId, cwd, cwdNow: '', label, name: String(name ?? '').trim().slice(0, 60), title: '', term, fit, serialize, el: null, exited: false, code: null, starting: false, typed: '', runner, task, shellId, integrated: false, waiters: [], keep: kept, tmux: false,
     nonce: '', running: null, offer: offer ?? null, writes: 0,
+    // Joining a terminal already running on the computer (another page's, a phone's): its id.
+    attachTo: typeof attach === 'string' ? attach : null, attached: false,
     // `fixed`: the size kept for a server that keeps the size it began with ({ cols, rows, why,
     // login }); `sizeCheck`: the first output of a session or login still being looked at for it.
     fixed: null, sizeCheck: null,
@@ -537,6 +546,7 @@ export async function openTerminal(connId, { cwd = '', label = 'Terminal', runne
     if (p && s.shell === 'wsl' && p.startsWith('/')) p = fromWsl(p, s.distro);
     if (p && p !== s.cwdNow) {
       s.cwdNow = p;
+      describe(s);
       changed();
     }
     return Boolean(p);
@@ -1079,7 +1089,29 @@ export function closeHost(host) {
 export function renameTerminal(s, name) {
   if (!s) return;
   s.name = String(name ?? '').trim().slice(0, 60);
+  describe(s);
   changed();
+}
+
+/** What a terminal is called and where its shell is, for the other pages' lists (a phone using this computer). */
+function describe(s) {
+  if (s.id && !s.exited) bridge()?.describe?.(s.id, { name: s.name, cwd: s.cwdNow || s.cwd }).catch(() => {});
+}
+
+/** The terminals running on this computer that this page does not show (another window's, a phone's), to join. */
+export async function otherTerminals() {
+  if (!bridge()?.list) return [];
+  try {
+    const shown = new Set(sessions.map((x) => x.id).filter(Boolean));
+    return (await bridge().list()).filter((t) => !t.here && !shown.has(t.id));
+  } catch {
+    return [];
+  }
+}
+
+/** Joins a terminal running on this computer (from otherTerminals): its output and its keys here too. */
+export function joinTerminal(t, { host = PANEL } = {}) {
+  return openTerminal(t.connId || 'local', { attach: t.id, label: t.label || 'Terminal', name: t.name, cwd: t.cwd, host });
 }
 
 /** Ends a session's shell and removes it. */
@@ -1088,7 +1120,8 @@ export function closeTerminal(s) {
   if (at === -1) return;
   s.closed = true;
   for (const w of s.waiters.splice(0)) w(null);
-  if (s.id && !s.exited) bridge().close(s.id);
+  // One joined from elsewhere keeps running for the page it came from: this page only leaves it.
+  if (s.id && !s.exited) (s.attached && bridge().detach ? bridge().detach(s.id) : bridge().close(s.id));
   // Closed for good: a terminal kept on its server (tmux) ends there too.
   if (s.keep) bridge()?.endKept?.(s.connId, s.keep).catch(() => {});
   s.term.dispose();

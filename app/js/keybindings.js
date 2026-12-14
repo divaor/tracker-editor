@@ -285,7 +285,7 @@ function layerCombos(value, { mac }) {
  * clashes with (the same `when`: debugging's F5 lives beside Run's). In the browser the keys it keeps
  * (Ctrl+W, Ctrl+T…) are left out, and a command left with none gets its own back.
  */
-export function effectiveKeys(commands, { preset = '', overrides = {}, mac = false, desktop = false } = {}) {
+export function effectiveKeys(commands, { preset = '', overrides = {}, mac = false, desktop = false, browser = !desktop } = {}) {
   const list = commands.filter((c) => c.run !== false && (desktop || c.only !== 'desktop'));
   const byId = new Map(list.map((c) => [c.id, c]));
   const own = new Map(list.map((c) => [c.id, ownKeys(c, { mac, desktop }).combos]));
@@ -309,7 +309,9 @@ export function effectiveKeys(commands, { preset = '', overrides = {}, mac = fal
   };
   apply(PRESETS[preset]?.keys);
   apply(overrides && typeof overrides === 'object' ? overrides : {});
-  if (!desktop) {
+  // In a browser (also a page using a computer from here, which has the desktop's commands) the
+  // browser keeps its own keys.
+  if (browser) {
     for (const [id, have] of keys) {
       const kept = have.filter((c) => !BROWSER_KEYS.includes(c));
       if (kept.length === have.length) continue;

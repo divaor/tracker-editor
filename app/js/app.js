@@ -157,7 +157,11 @@ import { SideBySideDialog } from './ui/sideBySide.js';
 import { activeFor, folderGroupOf, loadRoots, rememberFolders, sectionFolders, tabViewState } from './tabViews.js';
 import { MAX_EXTRA, dragSizes, evenSizes, nextUnshown, paneSizes, panesThatFit, withSizes } from './paneLayout.js';
 import { stepView, suggestedProject, viewKey } from './tabGroups.js';
-import { isAndroidApp, isDesktopApp } from './platform.js';
+import { isAndroidApp, isDesktopApp, isRemoteMode } from './platform.js';
+import { missingComputer } from './remoteApp.js';
+import { startRelay } from './remoteRelay.js';
+import { readPairingLink } from './remoteWire.js';
+import { PairWith, RemoteAsks, RemoteNotice } from './ui/remoteAccess.js';
 import { EDITOR_COMMANDS, combosOf, formatCombo, typesText } from './keybindings.js';
 import { commandOfEvent, isMacKeys, keyContext, shownKeys, startKeys } from './keys.js';
 
@@ -1961,6 +1965,8 @@ export function App() {
   const [settings, setSettings] = useState(getSettings);
   const [sync, setSync] = useState(getSyncState);
   const [view, setView] = useState('editor');
+  // A pairing link opened here (#/pair/…): pair this device with a computer (remoteAccess.js).
+  const [pairLink, setPairLink] = useState(null);
   const [panel, setPanel] = useState(null);
   const [usagesOf, setUsagesOf] = useState(null); // { word }: the Usages panel
   // Problems as you type, per tab: key → { list, language } (only for the languages checked).
@@ -5962,7 +5968,7 @@ export function App() {
     const k = parseKey(key);
     const disk = k?.kind === 'disk' ? store.diskTab(k.path) : null;
     // A file locked with a password is neither run nor tested (what is on disk is its ciphertext).
-    if (!isDesktopApp() || !disk || disk.doc || isContentPath(k.path) || !terminalsAvailable() || lockedDisk(k.path)) return null;
+    if ((!isDesktopApp() && !isRemoteMode()) || !disk || disk.doc || isContentPath(k.path) || !terminalsAvailable() || lockedDisk(k.path)) return null;
     const remote = isRemotePath(k.path);
     if (remote && !hasShell(server(remoteParts(k.path).id))) return null;
     const name = baseName(k.path);
@@ -6366,6 +6372,14 @@ export function App() {
       const route = parseRoute(location.hash);
       if (route.kind === 'none') {
         if (location.hash === '#/settings') setView('settings');
+        // A computer's pairing link (its QR code): pair this device with it.
+        if (location.hash.startsWith('#/pair/')) {
+          const pairing = readPairingLink(location.hash);
+          history.replaceState(null, '', location.pathname + location.search);
+          if (isDesktopApp()) toast('That is a link for pairing a phone: open it on the phone.', { kind: 'error' });
+          else if (!pairing) toast('That pairing link is not complete: copy it again from the computer.', { kind: 'error' });
+          else setPairLink(pairing);
+        }
         // The home screen shortcuts of the installed app.
         if (location.hash === '#/new' || location.hash === '#/voice') {
           const voice = location.hash === '#/voice';
@@ -6385,6 +6399,12 @@ export function App() {
     take();
     window.addEventListener('hashchange', take);
     return () => window.removeEventListener('hashchange', take);
+  }, []);
+
+  // Using this computer from a phone: this window holds the relay's socket (remoteRelay.js).
+  useEffect(() => {
+    if (window.desktop?.remoteHost) startRelay();
+    if (missingComputer) toast('This device is not paired with that computer: pair it from the computer’s Settings → Use this computer from your phone.', { kind: 'error', timeout: 12000 });
   }, []);
 
   // New notes are named and filed from what is in them, once per tab, with Undo:
@@ -7276,6 +7296,9 @@ export function App() {
     ${dialog?.type === 'reloadDisk' && store.diskTab(dialog.path) &&
     html`<${ReloadDiskDialog} tab=${store.diskTab(dialog.path)} onClose=${() => setDialog(null)} onReload=${() => (setDialog(null), actions.reloadDisk(dialog.path))} />`}
     ${diskAvailable() && html`<${TransfersCard} onShow=${actions.showFolder} />`}
+    ${pairLink && html`<${PairWith} pairing=${pairLink} onClose=${() => setPairLink(null)} />`}
+    <${RemoteAsks} />
+    <${RemoteNotice} />
     <${Toasts} />
   </div>`;
 }

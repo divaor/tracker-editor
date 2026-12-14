@@ -4,7 +4,7 @@
 // the desktop menu, which shows them and takes the ones it registers.
 import { COMMAND_LIST, keysFor } from './commands.js';
 import { combosOf, commandFor, formatKeys, keyTable, keysChanged, menuAccelerators, ownKeys } from './keybindings.js';
-import { isAndroidApp, isDesktopApp } from './platform.js';
+import { isAndroidApp, isDesktopApp, isRemoteMode } from './platform.js';
 import { getSettings, onSettings } from './settings.js';
 
 const platform = () => globalThis.window?.desktop?.platform ?? '';
@@ -17,15 +17,16 @@ export const isMacKeys = () => platform() === 'darwin' || (!platform() && /Mac|i
  * Android app, whose WebView keeps no keys for itself and has the terminal, Folders and the
  * rest of `only: 'desktop'`); features missing there are left to app.js's `usable`.
  */
-export const keyContext = () => ({ mac: isMacKeys(), desktop: inApp(), windows: platform() === 'win32' || (!platform() && /Win/.test(navPlatform())) });
+// A page using a computer from here (remote mode) has the desktop's commands, in a browser that keeps its own keys.
+export const keyContext = () => ({ mac: isMacKeys(), desktop: inApp() || isRemoteMode(), browser: !inApp(), windows: platform() === 'win32' || (!platform() && /Win/.test(navPlatform())) });
 
 let memo = null;
 /** The table (keybindings.js keyTable) for `settings`; the same settings give the same table. */
 export function currentKeys(settings = getSettings()) {
   const ctx = keyContext();
-  if (memo && memo.bindings === settings.keyBindings && memo.preset === settings.keyPreset && memo.mac === ctx.mac && memo.desktop === ctx.desktop) return memo.table;
-  const table = keyTable(COMMAND_LIST, { preset: settings.keyPreset ?? '', overrides: settings.keyBindings ?? {}, mac: ctx.mac, desktop: ctx.desktop });
-  memo = { bindings: settings.keyBindings, preset: settings.keyPreset, mac: ctx.mac, desktop: ctx.desktop, table };
+  if (memo && memo.bindings === settings.keyBindings && memo.preset === settings.keyPreset && memo.mac === ctx.mac && memo.desktop === ctx.desktop && memo.browser === ctx.browser) return memo.table;
+  const table = keyTable(COMMAND_LIST, { preset: settings.keyPreset ?? '', overrides: settings.keyBindings ?? {}, mac: ctx.mac, desktop: ctx.desktop, browser: ctx.browser });
+  memo = { bindings: settings.keyBindings, preset: settings.keyPreset, mac: ctx.mac, desktop: ctx.desktop, browser: ctx.browser, table };
   return table;
 }
 

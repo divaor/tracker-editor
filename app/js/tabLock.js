@@ -2,7 +2,8 @@
 // on this device, and two would save over each other's unsynced edits. A newly
 // opened tab (a file link from the tracker, say) takes over; the older one
 // saves, stops syncing and offers to take over again.
-const NAME = 'tracker-editor-active';
+// A tab using a computer (remoteApp.js) has its own store, so its own lock: it runs beside this device's.
+const NAME = globalThis.__tintaRemote?.id ? `tracker-editor-active@${globalThis.__tintaRemote.id}` : 'tracker-editor-active';
 // An older tab that does not answer (frozen in the background) loses the lock.
 const STEAL_AFTER = 4000;
 
