@@ -19,8 +19,9 @@ const PLACES = {
 function findTailscale({ platform = process.platform, exists = fs.existsSync, envPath = process.env.PATH ?? '' } = {}) {
   for (const p of PLACES[platform] ?? []) if (exists(p)) return p;
   const name = platform === 'win32' ? 'tailscale.exe' : 'tailscale';
+  const paths = platform === 'win32' ? path.win32 : path.posix;
   for (const dir of envPath.split(platform === 'win32' ? ';' : ':').filter(Boolean)) {
-    const p = path.join(dir, name);
+    const p = paths.join(dir, name);
     if (exists(p)) return p;
   }
   return '';
