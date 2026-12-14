@@ -98,6 +98,7 @@ import { compileFilter, hiddenRuns, isBigText } from './logtools.js';
 import { currentEntry, outline, parseLinks } from './outline.js';
 import { isOwnDrop } from './dragOut.js';
 import { createSearchPanel, openReplacePanel, scrollToMatch } from './searchPanel.js';
+import { commentClick, commentsIn, commentsView, setComments as setCommentsEffect } from './commentView.js';
 import { SYNTAX_LANGUAGES, problemsFor, treeErrors } from './problems.js';
 import { convertIndent, detectIndent } from './indent.js';
 import { changeAt, gitChangeAction, gitGutter, gitInfo, gitMarkClick, gotoChange, peekChange, peekLineOf, revertChange, setGitBase, showChange } from './gitGutter.js';
@@ -1104,7 +1105,7 @@ function nameAtPoint(v, x, y) {
  * `setPanes(slots)` shows other tabs in panes beside it (up to three more, paneLayout.js); a
  * tab's state, with its undo history, moves between the panes.
  */
-export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpenLink, onOpenRef, onDefinition, onTextMenu, onSuggest, onNextEdit, onImage, onPasteFiles, onPastePath, onProblems, onProblemAction, onDrop, onLineMenu, onGitMark, onGitChange, onBlame, onTestMark, onBreakpointClick, onBreakpointsMoved, crumbPlace, onCrumbMenu, linkTargets, settings }) {
+export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpenLink, onOpenRef, onDefinition, onTextMenu, onSuggest, onNextEdit, onImage, onPasteFiles, onPastePath, onProblems, onProblemAction, onDrop, onLineMenu, onGitMark, onGitChange, onBlame, onTestMark, onBreakpointClick, onBreakpointsMoved, onCommentMark, onCommentsMoved, crumbPlace, onCrumbMenu, linkTargets, settings }) {
   const states = new Map(); // key → EditorState
   const scroll = new Map(); // key → scroll position
   const textWatchers = new Map(); // key → Set of functions called when its text changes in a view (watchText)
@@ -1461,6 +1462,9 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
       breakpointClick.of((v, at) => onBreakpointClick?.({ key: keyOfView(v), ...at })),
       breakpointsMoved.of((v, list) => onBreakpointsMoved?.({ key: keyOfView(v), list })),
       gutter.of(config.gutter),
+      // Comments (commentView.js): the commented text marked, a mark beside the line that opens them.
+      commentsView(),
+      commentClick.of((v, at) => onCommentMark?.({ key: keyOfView(v), ...at })),
       highlightActiveLineGutter(),
       highlightSpecialChars(),
       history(),
@@ -1512,6 +1516,8 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
         }
         if (update.docChanged || update.selectionSet) report(update.state, key);
         if (update.docChanged) textWatchers.get(key)?.forEach((fn) => fn());
+        // Comments moved with the text: the app keeps where they are now (a moment later).
+        if (update.docChanged && commentsIn(update.state).length) onCommentsMoved?.(key);
       }),
       EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       EditorView.domEventHandlers({
@@ -2432,6 +2438,42 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
       if (!key || !v) return null;
       const { state } = v;
       return { key, text: state.doc.toString(), pos: state.selection.main.head, selection: state.sliceDoc(state.selection.main.from, state.selection.main.to), language: state.facet(languageName), symbols: outlineOf(state) };
+    },
+
+    /**
+     * The comments tab `key` shows (comments.js: placed in its text by their quotes), `active` the
+     * one whose card is open. Kept with the tab's state when it is not in a view.
+     */
+    setComments(key, list, active = null) {
+      const effects = setCommentsEffect.of({ list, active });
+      const v = viewOf(key);
+      if (v) v.dispatch({ effects });
+      else if (states.has(key)) states.set(key, states.get(key).update({ effects }).state);
+    },
+    /** The comments of tab `key` where they are now (moved with what was typed). */
+    commentsOf(key) {
+      const st = viewOf(key)?.state ?? states.get(key);
+      return st ? commentsIn(st) : [];
+    },
+    /** The comments of tab `key` (the pane typed in last) holding the cursor, innermost first. */
+    commentsAtCursor(key = null) {
+      const { key: k, view: v } = key ? { key, view: viewOf(key) } : current();
+      const st = v?.state ?? states.get(k);
+      if (!st) return [];
+      const at = st.selection.main.head;
+      return commentsIn(st).filter((c) => !c.resolved && c.from <= at && c.to >= at).sort((a, b) => a.to - a.from - (b.to - b.from)).map((c) => c.id);
+    },
+    /** Tab `key`'s text and selection: { key, text, from, to }. */
+    textAndSelection(key = null) {
+      const { key: k, view: v } = key ? { key, view: viewOf(key) } : current();
+      const st = v?.state ?? states.get(k);
+      if (!st) return null;
+      return { key: k, text: st.doc.toString(), from: st.selection.main.from, to: st.selection.main.to, tokens: st.languageDataAt('commentTokens', st.selection.main.head)[0] ?? null };
+    },
+    /** Where on the screen position `pos` of tab `key` is (its view's coordinates), or null. */
+    coordsIn(key, pos) {
+      const v = viewOf(key);
+      return v ? v.coordsAtPos(Math.min(pos, v.state.doc.length)) : null;
     },
 
     /** Calls `fn` each time the text of tab `key` changes in a view (typing, a reload); returns how to stop. */

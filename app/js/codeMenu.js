@@ -44,7 +44,7 @@ export const EDIT_KEYS = { cut: 'Mod+X', copy: 'Mod+C', paste: 'Mod+V', 'select-
  * - conflict: the cursor is in a Git conflict block (conflictView.js), { mergeView, model }: its
  *   ways out first (accept current, incoming or both; compare; the merge view; the model's merge).
  */
-export function codeMenuItems({ language = '', onName = false, hasSelection = false, readOnly = false, server = {}, runs = false, debugs = false, tests = false, gitChange = false, model = true, files = false, conflict = null } = {}) {
+export function codeMenuItems({ language = '', onName = false, hasSelection = false, readOnly = false, server = {}, runs = false, debugs = false, tests = false, gitChange = false, model = true, files = false, conflict = null, comments = null, terminal = false } = {}) {
   const kind = fileKind(language);
   const items = [];
   const add = (id, label, command, extra = {}) => items.push({ id, label, command, ...extra });
@@ -75,6 +75,13 @@ export function codeMenuItems({ language = '', onName = false, hasSelection = fa
   add('copy', 'Copy', 'copy');
   if (!readOnly) add('paste', 'Paste', 'paste');
   add('select-all', 'Select all', 'select-all');
+  sep();
+  // Comments (0.65): { can, here (on the cursor), any (on the file) }; the terminal: send the line.
+  if (comments?.can) {
+    add('comment-add', comments.here ? 'Show its comments' : hasSelection ? 'Comment on the selection' : 'Add a comment', 'comment-add');
+    if (comments.any) add('copy-comments', hasSelection ? 'Copy with its comments' : 'Copy the file with its comments', 'copy-with-comments');
+  }
+  if (terminal) add('terminal-send', hasSelection ? 'Run the selection in the terminal' : 'Run this line in the terminal', 'terminal-send');
   sep();
   if (kind === 'prose') add('find', 'Find in this file…', 'find');
   if (!readOnly && kind !== 'prose' && !NO_COMMENTS.has(language)) add('comment', 'Toggle line comment', 'toggleComment');

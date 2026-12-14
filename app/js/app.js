@@ -29,6 +29,9 @@ import { HostKeyDialog, PromptDialog, ServerDialog, SshImportDialog } from './ui
 import { activeTerminal, allTerminals, applyTerminalFont, focusedTerminal, focusTerminal, localShells, moveTerminalTo, nextEnd, onTerminals, openTerminal, PANEL, terminalFontSize, terminalOfElement, terminalTextSize, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, typeTerminalText, terminalShown as terminalOnScreen, terminalLabel, unsplitTerminals } from './terminals.js';
 import { commandText, sendAt } from './terminalSend.js';
 import { closeFloat, floatAvailable, floatFile, floatingKey, refreshFloat } from './ui/floatFile.js';
+import { createCommentActions } from './commentActions.js';
+import { commentsOf, dropComments, keepsComments, moveComments, onComments } from './commentStore.js';
+import { CommentCard, CommentsPanel } from './ui/comments.js';
 import { parseRunCommands, quoteFor, runCommandFor, runLine, wslPath } from './runFile.js';
 import { detectFramework, firstMessageLine, FRAMEWORKS, looksLikeTestFile, parseOutput, parseReport, placeFailures, reportExt, summaryText, testAt, testCommand, testLanguage, testsInFile, testStates } from './testRun.js';
 import { TestsPanel } from './ui/tests.js';
@@ -1157,6 +1160,8 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
           if (!to || !store.renameDiskTab(tab.path, to)) continue;
           // A locked file open here stays open: its key goes with its tab (and what was typed, to where it is now).
           locks.rename(diskKey(tab.path), diskKey(to));
+          // Its comments (kept on this device by path) go with it.
+          moveComments(diskKey(tab.path), diskKey(to));
           // The tab's editor state is made again under its new path (its unsaved text is kept).
           hostRef.current?.drop(diskKey(tab.path));
           unwatchDisk(tab.path);
@@ -1549,7 +1554,10 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
         }
         store.patch(id, { encrypted: on });
         store.markDirty(id);
-        toast(on ? `“${file.name}” is stored encrypted from the next sync. Earlier versions in your repo’s history stay readable.` : `“${file.name}” is stored as plain text from the next sync.`, { timeout: 9000 });
+        // Its comments would stay readable beside its encrypted text: they go.
+        const hadComments = on && (file.comments ?? []).some((c) => !c.deleted);
+        if (hadComments) dropComments(fileKey(id));
+        toast(on ? `“${file.name}” is stored encrypted from the next sync${hadComments ? ', and its comments were deleted (they would have stayed readable)' : ''}. Earlier versions in your repo’s history stay readable.` : `“${file.name}” is stored as plain text from the next sync.`, { timeout: 9000 });
       },
 
       /** Brings a file back from the trash, with the text kept here or the one in the data repo. */
@@ -1977,6 +1985,14 @@ export function App() {
   // The terminal panel on the right of the file (setting terminalSide): only where the window is wide enough.
   const roomBeside = useMedia('(min-width: 900px)');
   const terminalBeside = settings.terminalSide === 'right' && roomBeside;
+  // Comments (0.65): a change to a file's comments (here, from kv, a sync) draws them again.
+  useEffect(() => {
+    const offList = onComments(() => setCommentsTick((t) => t + 1));
+    const offStore = store.subscribe((reason, detail) => {
+      if (reason === 'remote' || (reason === 'local' && detail?.comments)) setCommentsTick((t) => t + 1);
+    });
+    return () => (offList(), offStore());
+  }, []);
   // The floating file follows the theme and text size, and goes with the page.
   useEffect(() => refreshFloat({ dark: resolvedTheme(settings.theme) === 'dark' }), [settings.theme, settings.fontSize]);
   useEffect(() => {
@@ -2022,6 +2038,9 @@ export function App() {
   const [refs, setRefs] = useState(null); // { word, list, server }: the References panel
   const [codeMenu, setCodeMenu] = useState(null); // { key, rows, at }: a language server's quick fixes
   const [gitMenu, setGitMenu] = useState(null); // { key, line, x, y }: a changed line's mark clicked
+  // A comment's card by the text (ui/comments.js): { key, ids, draft: { from, to, quote }, at: { x, y }, asking, focus }.
+  const [commentCard, setCommentCard] = useState(null);
+  const [commentsTick, setCommentsTick] = useState(0);
   const [blameCard, setBlameCard] = useState(null); // a line's commit (ui/blame.js): { key, line, from, mode, rect, info, column, id }
   const [crumbMenu, setCrumbMenu] = useState(null); // a breadcrumb's menu: { id, at, label, items, owner }
   const [gitDir, setGitDir] = useState(null); // the folder whose repository the Git panel shows
@@ -2346,6 +2365,9 @@ export function App() {
       // The breakpoint gutter: a click toggles, a right-click opens the menu; edits move them.
       onBreakpointClick: ({ key, line, x, y, menu }) => (menu ? setBpMenu({ key, line, x, y }) : actions.toggleBreakpoint(key, line)),
       onBreakpointsMoved: ({ key, list }) => actions.breakpointsMoved(key, list),
+      // Comments (commentView.js): a line's mark clicked opens them; edits move them.
+      onCommentMark: ({ key, ids, x, y }) => actions.openComments(key, ids, { x, y: y + 12 }),
+      onCommentsMoved: (key) => actions.commentsMoved(key),
       linkTargets: () => store.live().map((f) => linkName(f.name)),
       // A tab's editor state is gone (closed, or made again under a new path): its server forgets it.
       onDrop: (key) => {
@@ -2578,6 +2600,16 @@ export function App() {
     attachLanguageServer(activeKey);
     if (!isNarrow()) host.focus();
   }, [activeKey, view, Boolean(activeFile || activeRepo || activeDisk), activeSealed, docShown, diagramShown, activeLocked, lockOpen]);
+  // The comments of the tabs shown (the main pane's and the panes'), after they show; none on a file
+  // locked or encrypted. The card's comment is the one marked.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    for (const key of [activeKey, ...host.panes].filter(Boolean)) {
+      if (!keepsComments(key)) continue;
+      host.setComments(key, actions.commentsAllowed(key) ? commentsOf(key) : [], commentCard?.key === key ? (commentCard.ids?.[0] ?? null) : null);
+    }
+  }, [activeKey, commentsTick, commentCard?.key, commentCard?.ids?.[0], store.session.panes.join('|'), lockOpen, view]);
   // A diagram shown as text where this build has no diagram editor (or in the Android app): said once.
   const diagramTold = useRef(false);
   useEffect(() => {
@@ -3963,6 +3995,8 @@ export function App() {
       // The lock replaces the vault's encryption (the text is encrypted already); the plain state,
       // with its undo history, goes: the tab opens again on the locked text, with this password.
       if (f.encrypted) store.patch(k.id, { encrypted: false });
+      // Its comments would stay readable beside the locked text: they go.
+      dropComments(key);
       hostRef.current?.drop(key, { save: false });
       store.setText(k.id, made.text, { urgent: true });
       locks.adopt(key, { key: made.key, header: made.header, plain, text: made.text });
@@ -3981,6 +4015,7 @@ export function App() {
     }
     const name = baseName(path);
     const made = await lockText(plain, password, { name, relock, eol: tab?.breaks === 0 && !tab.eolChosen ? null : eol });
+    dropComments(diskKey(path));
     // The locked file beside it (never over one that is there), then the plain one goes to the bin.
     const lockedPath = await window.desktop.folders.newFile(parentDir(path), lockedName(name), { text: made.text });
     try {
@@ -4550,6 +4585,30 @@ export function App() {
     return Boolean(llm.enabled && llm.chatModel && connectionOf(llm) !== 'async');
   };
   // ---- Git's conflicts (0.49; conflictActions.js): the editor's blocks, the model's merge, the merge view, Mark resolved ----
+  Object.assign(
+    actions,
+    createCommentActions({
+      host: () => hostRef.current,
+      actions,
+      toast,
+      setCommentCard,
+      setPanel,
+      getSettings,
+      llmClient,
+      askReady,
+      isPrivate: (key) => isPrivateKey(key) || Boolean(parseKey(key)?.kind === 'file' && store.isSealed(parseKey(key).id)),
+      tabName,
+      isMarkdown: (key) => /\.(md|markdown|mdx)$/i.test(tabName(key)) || (parseKey(key)?.kind === 'file' && /markdown/i.test(store.get(parseKey(key).id)?.language ?? '')),
+    }),
+  );
+  /** A comment from the Comments panel: its words selected in the text, its card open. */
+  actions.revealComment = (key, id) => {
+    const placed = hostRef.current?.commentsOf(key).find((c) => c.id === id);
+    if (!placed) return;
+    if (store.session.active !== key && !store.session.panes.includes(key)) store.open(key);
+    hostRef.current?.selectRanges([{ from: placed.from, to: placed.to }], 0, key);
+    requestAnimationFrame(() => actions.openComments(key, [id]));
+  };
   Object.assign(actions, createConflictActions({ host: () => hostRef.current, actions, toast, setCompare, setView, gitWorksAt, askReady, getSettings, llmClient, encryptedNotSent: ENCRYPTED_NOT_SENT }));
   // ---- Mirrors by hand (0.54; mirrorFlow.js): Upload, Download, Compare, Sync…, History, Undo ----
   Object.assign(actions, createMirrorActions({ actions, setDialog, flush: () => hostRef.current?.flushAll(), runInFolders }));
@@ -5988,6 +6047,8 @@ export function App() {
       model: !isPrivateKey(key),
       // The model changes files in a tab's folder, or a note's project (not tracker documents, never encrypted notes).
       files: askReady() && !isPrivateKey(key) && ((k?.kind === 'disk' && !isContentPath(k.path) && !store.diskTab(k.path)?.doc) || Boolean(file && !file.encrypted)),
+      comments: actions.commentsAllowed(key) ? { can: true, here: (hostRef.current?.commentsAtCursor(key) ?? []).length > 0, any: actions.commentCount(key) > 0 } : null,
+      terminal: terminalsAvailable(),
     });
     const RUN = {
       definition: () => actions.goToDefinition(),
@@ -6018,6 +6079,9 @@ export function App() {
       'conflict-model': () => actions.mergeConflictWithModel(key),
       ask: () => actions.openAssist({}),
       files: () => actions.assistFiles({ key }),
+      'comment-add': () => actions.addComment(key),
+      'copy-comments': () => actions.copySelectionWithComments(key),
+      'terminal-send': () => actions.sendToTerminal({ key }),
     };
     const keysOf = (id) => {
       const command = COMMAND_LIST.find((c) => c.id === id);
@@ -6638,6 +6702,10 @@ export function App() {
       'terminal-send': () => actions.sendToTerminal(),
       'terminal-side': () => actions.terminalSide(),
       'float-file': () => actions.floatFile(),
+      'comment-add': () => actions.addComment(),
+      'comments-panel': () => setPanel(panel === 'comments' ? null : 'comments'),
+      'comments-review': () => actions.reviewWithComments(),
+      'copy-with-comments': () => actions.copySelectionWithComments(),
       'terminal-admin': () => actions.adminTerminal(),
       'linux-terminal': () => actions.linuxTerminal(),
       'terminals-tab': () => actions.terminalsTab(),
@@ -7049,6 +7117,7 @@ export function App() {
           ? html`<${EditBar} host=${hostRef.current} actions=${actions} save=${activeDisk ? 'Save' : isLocal(settings) ? null : 'Sync'} />`
           : html`<${CursorStatusBar} recording=${recording} big=${big && Boolean(activeKey) && !docShown && !diagramShown} showCursor=${Boolean(activeKey && !docShown && !diagramShown && !vaultShown && !activeCompare && !lockShown)} language=${vaultShown ? '' : languageName} diagram=${diagramShown} vault=${vaultShown} file=${activeFile} repo=${activeRepo} disk=${activeDisk} settings=${settings} sync=${sync} actions=${actions} group=${activeGroup}
           terminalsTab=${activeTerminalsTab() ? { size: terminalFontSize(), usual: TERMINAL_FONT, min: MIN_TERMINAL_FONT, max: MAX_TERMINAL_FONT } : null} terminals=${terminalsAvailable() ? { count: terminalCount, shown: terminalShown } : null}
+          comments=${activeKey && !activeCompare && !textGone ? { count: actions.commentCount(activeKey), open: panel === 'comments' } : null}
           problems=${settings.problems !== false && activeKey ? problems[activeKey] : null} problemsOpen=${panel === 'problems'}
           lsp=${activeKey && settings.languageServers !== false ? lspRef.current?.statusOf(activeKey) : null} lspOpen=${panel === 'servers'}
           git=${activeKey && gitHeads[activeKey] ? { ...gitHeads[activeKey], changes: hostRef.current?.gitChanges(activeKey)?.changes ?? null } : null}
@@ -7064,6 +7133,12 @@ export function App() {
     ${panel === 'usages' && usagesOf && activeKey && !textGone && html`<${UsagesPanel} word=${usagesOf.word} name=${activeName} fileKey=${activeKey} text=${activeText()} actions=${actions} onClose=${() => setPanel(null)} />`}
     ${panel === 'tests' && html`<${TestsPanel} run=${testRun} actions=${actions} onClose=${() => setPanel(null)} />`}
     ${panel === 'debug' && debugRef.current && html`<${DebugPanel} dbg=${debugRef.current} tick=${debugTick} settings=${settings} actions=${actions} onClose=${() => setPanel(null)} />`}
+    ${panel === 'comments' && activeKey && !activeCompare &&
+    html`<${CommentsPanel} key=${activeKey} name=${activeName} fileKey=${activeKey} comments=${actions.commentsShown(activeKey)} actions=${actions} canAsk=${askReady()}
+      why=${actions.commentsWhy(activeKey)} onClose=${() => setPanel(null)} />`}
+    ${commentCard &&
+    html`<${CommentCard} key=${`${commentCard.key}:${commentCard.ids?.join(',') ?? 'new'}`} card=${commentCard} comments=${actions.commentsShown(commentCard.key)} actions=${actions} canAsk=${askReady()}
+      onClose=${(back) => (setCommentCard(null), back && hostRef.current?.focusKey(commentCard.key))} />`}
     ${panel === 'problems' && activeKey && !textGone && html`<${ProblemsPanel} name=${activeName} fileKey=${activeKey} problems=${settings.problems !== false ? problems[activeKey] : null} actions=${actions} onClose=${() => setPanel(null)} />`}
     ${panel === 'search' && html`<${SearchPanel} key=${searchSeed?.at ?? 0} seed=${searchSeed} files=${scoped} docs=${scopedDocs} allFiles=${store.live()} allDocs=${docs} openKeys=${store.session.open} settings=${settings} actions=${actions} onClose=${() => setPanel(null)} />`}
     ${panel === 'history' && activeKey && (activeFile || activeRepo) && html`<${HistoryPanel} key=${activeKey} selected=${compare?.sha}
@@ -7164,6 +7239,7 @@ export function App() {
     ${dialog?.type === 'snippets' && html`<${SnippetPicker} selection=${dialog.selection} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'file' && store.get(dialog.id) && html`<${FileDialog} file=${store.get(dialog.id)} projects=${projects} actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'share' && activeKey && html`<${ShareDialog} name=${activeName} text=${activeText()}
+      comments=${actions.commentCount(activeKey) ? { count: actions.commentCount(activeKey), textWith: (mode) => actions.textWithComments(activeKey, mode) } : null}
       link=${activeFile ? fileLink(settings.appUrl, activeFile.id) : activeRepo ? `${settings.appUrl.replace(/\/?$/, '/')}#/repo/${activeRepo.path.split('/').map(encodeURIComponent).join('/')}` : ''}
       actions=${actions} onClose=${() => setDialog(null)} />`}
     ${dialog?.type === 'send' && store.get(dialog.id) && html`<${SendDialog} file=${store.get(dialog.id)} projects=${projects} settings=${settings} actions=${actions} onClose=${() => setDialog(null)} />`}

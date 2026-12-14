@@ -2,6 +2,7 @@
 // tracker, and pending changes to tracker.json — kept in memory and saved to
 // IndexedDB as you type. Sync (syncManager.js) takes changes to GitHub.
 import { isSealed } from './crypto.js';
+import { cleanComments, mergeComments, sameComments } from './comments.js';
 import { isLockedText } from './locked.js';
 import { kvDelete, kvGet, kvSet } from './kv.js';
 import { getSettings } from './settings.js';
@@ -376,6 +377,21 @@ export const store = {
     files.set(id, { ...applyFilePatch(file, { ...patch, updatedBy: author() }), baseSha: file.baseSha, dirty: file.dirty, pending: true, modifiedAt: file.modifiedAt, modifiedBy: file.modifiedBy, sha: file.sha, size: file.size });
     persist.files();
     changed('local', { id });
+  },
+
+  /**
+   * A synced file's comments (comments.js) replaced: they go with its record (synced), without
+   * making its name or project newer (two devices' comments are joined, not decided).
+   */
+  setComments(id, comments) {
+    const file = files.get(id);
+    if (!file || file.deleted) return;
+    const list = cleanComments(comments);
+    if (sameComments(list, file.comments ?? [])) return;
+    const { comments: _, ...rest } = file;
+    files.set(id, { ...rest, ...(list.length ? { comments: list } : {}), pending: true });
+    persist.files();
+    changed('local', { id, comments: true });
   },
 
   remove(id) {
@@ -774,6 +790,11 @@ export const store = {
         let rec = r;
         // Metadata edited here while the sync ran is newer: keep it.
         if (local && local.updatedAt > r.updatedAt) rec = { ...r, ...Object.fromEntries(META_FIELDS.map((k) => [k, local[k]])), pending: true };
+        // Comments written here while it ran are kept, joined with what came (sent next round).
+        if (local?.comments?.length) {
+          const joined = mergeComments(r.comments ?? [], local.comments);
+          if (!sameComments(joined, r.comments ?? [])) rec = { ...rec, comments: joined, pending: true };
+        }
         const current = texts.get(r.id) ?? sealed.get(r.id);
         if (snap.texts.has(r.id)) {
           // Uploaded; typed more since? Then it is still unsynced.

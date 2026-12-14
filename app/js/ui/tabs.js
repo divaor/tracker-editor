@@ -761,6 +761,12 @@ export function FileBar({ file, repo, disk, sealed, locked = null, vault = false
     disk && !isContentPath(disk.path) && { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(disk.path) },
     disk && canTerminal(disk.path) && { label: 'Open a terminal in its folder', icon: 'terminal', run: () => actions.terminalHere(parentOfPath(disk.path)) },
     texty && !locked && floatAvailable() && { label: 'Float on top of other windows', icon: 'pin', hint: 'Read only, with Copy and Run on each line: to copy commands into a terminal', run: () => actions.floatFile() },
+    texty && !locked && actions.commentsAllowed?.(store.session.active) && {
+      label: actions.commentCount(store.session.active) ? `Comments (${actions.commentCount(store.session.active)})` : 'Comments',
+      icon: 'chat',
+      hint: 'Notes on its text, yours or the model’s; kept with the file, never in it',
+      run: () => actions.command('comments-panel'),
+    },
     disk && inFolders(disk.path) && { label: 'Properties', icon: 'info', run: () => actions.showProperties(disk.path) },
     disk && !locked && actions.mirrorMenu?.([disk.path]),
     disk && !locked && !diskReadOnly(disk) && { label: 'Line endings…', icon: 'eol', hint: `${eolStatus(disk).text}: Windows (CRLF) or Unix (LF)`, run: () => actions.lineEndingsMenu() },
@@ -807,6 +813,8 @@ export function FileBar({ file, repo, disk, sealed, locked = null, vault = false
     submenu('Copy and send', 'share', [
       disk && { label: isLocal() ? 'Copy into my files' : 'Copy into my files (synced)', icon: 'filePlus', run: () => actions.copyToFiles(disk.path) },
       !locked && { label: disk && !isRemotePath(disk.path) && !isContentPath(disk.path) ? 'Copy for Claude (the path)' : 'Copy for Claude (name and text)', icon: 'claude', run: () => actions.copyForClaude(store.session.active) },
+      !locked && actions.commentCount?.(store.session.active) > 0 && { label: 'Copy for Claude with its comments', icon: 'claude', hint: 'The comments listed by line, with what each is on', run: () => actions.copyForClaudeWithComments(store.session.active) },
+      !locked && actions.commentCount?.(store.session.active) > 0 && { label: 'Copy with its comments', icon: 'copy', hint: 'The text, then its comments listed', run: () => actions.copyWithComments(store.session.active, 'end') },
       texty && window.desktop?.typing && { label: 'Type into another window', icon: 'keyboard', run: () => actions.typeOut() },
       texty && id && { label: 'Send checklist to tracker…', icon: 'checklist', run: actions.sendChecklist },
       disk && !isRemotePath(disk.path) && window.desktop?.disk?.show && { label: 'Show in the file explorer', icon: 'external', run: () => actions.showOnDisk(disk.path) },
@@ -1060,7 +1068,7 @@ function ServerStatus({ lsp, open, actions }) {
   </button>`;
 }
 
-export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false, vault = false, terminalsTab = null }) {
+export function StatusBar({ recording, big, cursor, language, file, repo, disk, settings, actions, problems, problemsOpen, git, lsp, lspOpen, group, debug, debugOpen, project, terminals, diagram = false, vault = false, terminalsTab = null, comments = null }) {
   const setLanguage = (value) => file && actions.patch(file.id, { language: value === 'auto' ? '' : value });
   let state = '';
   const kind = file ? 'synced' : repo ? 'doc' : disk ? (isRemotePath(disk.path) ? 'remote' : 'disk') : null;
@@ -1087,6 +1095,10 @@ export function StatusBar({ recording, big, cursor, language, file, repo, disk, 
     <span class="status-item status-state hide-narrow" title=${file ? `${formatBytes(store.text(file.id).length)}` : ''}>${state}</span>
     ${recording && html`<button type="button" class="status-item status-btn-text status-recording" title="Recording a macro: Ctrl+Shift+R stops" onClick=${actions.toggleRecording}>● Recording macro</button>`}
     ${big && html`<span class="status-item status-big" title="A very large file: highlighting, wrapping and completion are off to keep it fast">Large file</span>`}
+    ${comments?.count > 0 &&
+    html`<button type="button" class="status-item status-btn-text status-comments" aria-pressed=${Boolean(comments.open)} title=${`${comments.count} open comment${comments.count === 1 ? '' : 's'} on this file (Ctrl+Alt+M adds one)`} onClick=${() => actions.command('comments-panel')}>
+      <${Icon} name="chat" size=${13} /><span>${comments.count}</span>
+    </button>`}
     ${problems &&
     html`<button type="button" class="status-item status-btn-text status-problems ${problems.list.some((p) => p.severity === 'error') ? 'has-errors' : problems.list.length ? 'has-warnings' : ''}"
       aria-pressed=${Boolean(problemsOpen)} title=${`${problemsSummary(problems.list)} (Ctrl+Shift+M; F8 goes to the next)`} onClick=${actions.toggleProblems}>

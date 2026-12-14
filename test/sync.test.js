@@ -407,3 +407,38 @@ test('getFile with unlessSha does not download a file that is still that version
   const other = await client.getFile('big.json', undefined, { unlessSha: 'f'.repeat(40) });
   assert.equal(other.text, 'x'.repeat(5000));
 });
+
+test('comments on a note: each device’s are kept, and a rename on one undoes none on the other', async () => {
+  const { newComment, addNote, liveComments, liveNotes } = await import('../app/js/comments.js');
+  const { client } = setup();
+  const a = device('laptop', client);
+  const b = device('phone', client);
+  const text = 'step one\nstep two\n';
+  const id = a.create('steps.md', text);
+  await a.sync();
+  await b.sync();
+  const now = tick();
+  const onA = newComment(text, 0, 8, 'From the laptop', { now, id: 'ca' });
+  const onB = newComment(text, 9, 17, 'From the phone', { now, id: 'cb' });
+  a.state.files = a.state.files.map((f) => (f.id === id ? { ...f, comments: [onA], pending: true } : f));
+  b.state.files = b.state.files.map((f) => (f.id === id ? { ...f, comments: [onB], pending: true } : f));
+  b.patch(id, { name: 'steps-renamed.md' });
+  await a.sync();
+  await b.sync();
+  await a.sync();
+  for (const d of [a, b]) {
+    const f = d.state.files.find((x) => x.id === id);
+    assert.equal(f.name, 'steps-renamed.md');
+    assert.deepEqual(liveComments(f.comments).map((c) => c.id).sort(), ['ca', 'cb']);
+  }
+  // A reply on each side to the same comment: both stay.
+  const replyA = addNote(a.state.files.find((x) => x.id === id).comments.find((c) => c.id === 'ca'), 'reply A', { now: tick() });
+  const replyB = addNote(b.state.files.find((x) => x.id === id).comments.find((c) => c.id === 'ca'), 'reply B', { now: tick() });
+  a.state.files = a.state.files.map((f) => (f.id === id ? { ...f, comments: [...f.comments.filter((c) => c.id !== 'ca'), replyA], pending: true } : f));
+  b.state.files = b.state.files.map((f) => (f.id === id ? { ...f, comments: [...f.comments.filter((c) => c.id !== 'ca'), replyB], pending: true } : f));
+  await a.sync();
+  await b.sync();
+  await a.sync();
+  const ca = a.state.files.find((x) => x.id === id).comments.find((c) => c.id === 'ca');
+  assert.deepEqual(liveNotes(ca).map((n) => n.text).sort(), ['From the laptop', 'reply A', 'reply B']);
+});

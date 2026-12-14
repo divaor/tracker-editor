@@ -1,4 +1,4 @@
-import { html, useMemo } from '../../vendor/preact-htm.js';
+import { html, useMemo, useState } from '../../vendor/preact-htm.js';
 import { Modal, toast } from './components.js';
 import { Icon } from './icons.js';
 import { isLocal } from '../settings.js';
@@ -28,7 +28,10 @@ function openLink(url) {
  * Sharing a file: the system share sheet where there is one (phones, Chrome
  * and Edge), and on every device email, WhatsApp, Teams, copy and save.
  */
-export function ShareDialog({ name, text, link, actions, onClose }) {
+export function ShareDialog({ name, text: plain, link, actions, onClose, comments = null }) {
+  // A file with comments (0.65): sent without them, with them listed at the end, or in the text.
+  const [withNotes, setWithNotes] = useState('none');
+  const text = useMemo(() => (comments && withNotes !== 'none' ? comments.textWith(withNotes) : plain), [plain, withNotes, comments?.count]);
   const file = useMemo(() => new File([text], name, { type: mimeFor(name) }), [name, text]);
   const canShare = typeof navigator.share === 'function';
   const canShareFile = canShare && Boolean(navigator.canShare?.({ files: [file] }));
@@ -77,6 +80,15 @@ export function ShareDialog({ name, text, link, actions, onClose }) {
     { id: 'save', icon: 'download', label: 'Save a copy', hint: 'As a file on this device', run: () => run(() => actions.saveCopy()) },
   ].filter(Boolean);
   return html`<${Modal} title=${`Share ${name}`} onClose=${onClose} className="share-dialog">
+    ${comments &&
+    html`<div class="share-comments">
+      <span class="muted small">Its ${comments.count} comment${comments.count === 1 ? '' : 's'}:</span>
+      <div class="segmented" role="group" aria-label="Its comments">
+        <button type="button" aria-pressed=${withNotes === 'none'} onClick=${() => setWithNotes('none')}>Leave out</button>
+        <button type="button" aria-pressed=${withNotes === 'end'} onClick=${() => setWithNotes('end')}>Listed at the end</button>
+        <button type="button" aria-pressed=${withNotes === 'inline'} onClick=${() => setWithNotes('inline')}>In the text</button>
+      </div>
+    </div>`}
     <div class="share-options">
       ${options.map(
         (o) => html`<button type="button" key=${o.id} class="share-option" data-share=${o.id} onClick=${o.run}>

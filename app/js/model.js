@@ -1,5 +1,6 @@
 // Editor data model: file records, the index document in the data repo,
 // names and paths. Pure and DOM-free so the Node tests can import it.
+import { cleanComments, mergeComments } from './comments.js';
 import { bumpTime, cleanProjectName, cleanTags, isTextAttachment, newId, nowIso } from './tracker-model.js';
 import { endingsChanged } from './lineEndings.js';
 
@@ -81,6 +82,9 @@ export function normalizeFile(raw) {
   if (r.encrypted) file.encrypted = true;
   // A snippet: text with {{fields}} to insert, copy or type (snippets.js).
   if (r.snippet) file.snippet = true;
+  // Comments on its text (comments.js), joined with other devices' comment by comment.
+  const comments = cleanComments(r.comments);
+  if (comments.length) file.comments = comments;
   return file;
 }
 
@@ -113,7 +117,14 @@ export function mergeFiles(...lists) {
   for (const list of lists) {
     for (const file of list) {
       const current = byId.get(file.id);
-      if (!current || wins(file, current)) byId.set(file.id, file);
+      const winner = !current || wins(file, current) ? file : current;
+      // Comments are not the record's to win: both copies' are kept (comments.js mergeComments), so
+      // a comment written on one device never undoes a rename made on another, nor the other way.
+      if (current && (current.comments?.length || file.comments?.length)) {
+        const { comments: _, ...rest } = winner;
+        const joined = mergeComments(current.comments ?? [], file.comments ?? []);
+        byId.set(file.id, joined.length ? { ...rest, comments: joined } : rest);
+      } else byId.set(file.id, winner);
     }
   }
   return [...byId.values()];
