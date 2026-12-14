@@ -492,6 +492,13 @@ contextBridge.exposeInMainWorld('desktop', {
   ocr: {
     snip: () => ipcRenderer.invoke('ocr:snip'),
   },
+  // The floating file (0.65): its window on top of others or not, and the main window brought back.
+  float: {
+    allow: () => ipcRenderer.invoke('float:allow'),
+    onTop: (on) => ipcRenderer.invoke('float:on-top', Boolean(on)),
+    state: () => ipcRenderer.invoke('float:state'),
+    showMain: () => ipcRenderer.invoke('float:show-main'),
+  },
   clipboardHistory: {
     list: () => ipcRenderer.invoke('clip:list'),
     copy: (id) => ipcRenderer.invoke('clip:copy', id),

@@ -18,6 +18,7 @@ import { exportName } from '../drawio.js';
 import { readsAloud } from '../docSpeech.js';
 import { server, serverStatus } from '../servers.js';
 import { mirrorOf } from '../mirrors.js';
+import { floatAvailable } from './floatFile.js';
 import { MirrorNote, mirrorState } from './mirrors.js';
 import { indentLabel } from '../indent.js';
 import { problemsSummary } from './problems.js';
@@ -298,6 +299,7 @@ export function TabBar({ session, projects, settings, actions }) {
       isCompare && store.compare(k.id)?.mode !== 'terminals' && { label: 'Save this comparison…', icon: 'star', disabled: !actions.canSaveCompare(key), run: () => actions.saveCompare(key) },
       isCompare && store.compare(k.id)?.mode === 'terminals' && { label: 'Save this session as…', icon: 'star', hint: 'Its terminals, folders, names and layout', run: () => actions.saveTerminalSession(k.id) },
       !isCompare && !narrowScreen() && submenu('Panes', 'columns', paneItems(key)),
+      !isCompare && !locked && floatAvailable() && { label: 'Float on top of other windows', icon: 'pin', hint: 'Read only, with Copy and Run on each line: to copy commands into a terminal', run: () => actions.floatFile(key) },
       !isCompare && !disk && { label: 'History', icon: 'history', run: () => (actions.showInMain(key), actions.showHistory()) },
       disk && actions.gitWorksAt?.(disk) && { label: 'History (Git)', icon: 'history', hint: 'Its commits, through its renames', run: () => actions.fileHistory(disk) },
       !isCompare &&
@@ -758,6 +760,7 @@ export function FileBar({ file, repo, disk, sealed, locked = null, vault = false
     disk && inFolders(disk.path) && { label: 'Show its folder in Folders', icon: 'folderOpen', run: () => actions.showFolderOf(disk.path) },
     disk && !isContentPath(disk.path) && { label: 'Copy path', icon: 'copy', run: () => actions.copyPath(disk.path) },
     disk && canTerminal(disk.path) && { label: 'Open a terminal in its folder', icon: 'terminal', run: () => actions.terminalHere(parentOfPath(disk.path)) },
+    texty && !locked && floatAvailable() && { label: 'Float on top of other windows', icon: 'pin', hint: 'Read only, with Copy and Run on each line: to copy commands into a terminal', run: () => actions.floatFile() },
     disk && inFolders(disk.path) && { label: 'Properties', icon: 'info', run: () => actions.showProperties(disk.path) },
     disk && !locked && actions.mirrorMenu?.([disk.path]),
     disk && !locked && !diskReadOnly(disk) && { label: 'Line endings…', icon: 'eol', hint: `${eolStatus(disk).text}: Windows (CRLF) or Unix (LF)`, run: () => actions.lineEndingsMenu() },

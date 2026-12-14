@@ -179,6 +179,11 @@ export const DEFAULT_SETTINGS = {
   mirrorConfirm: 'risky',
   // The terminal panel's height (desktop), in pixels.
   terminalHeight: 280,
+  // The terminal panel beside the file ('right') or under it (null); its width there (0: 40% of the window).
+  terminalSide: null,
+  // The floating file's window (ui/floatFile.js): { wrap, fontSize }.
+  floatFile: null,
+  terminalWidth: 0,
   // The left terminal's share when two show side by side (0 = half).
   terminalSplit: 0,
   // Comparisons in tabs: the ones saved (☆: { id, name, mode, left, right, show?, all? }) and

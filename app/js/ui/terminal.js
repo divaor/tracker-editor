@@ -538,23 +538,34 @@ export function TerminalDeck({ host = PANEL, settings, actions, lead = null, too
  * The terminal panel under the editor (desktop, Android): shells on this computer and on servers,
  * one tab each (TerminalDeck). Hiding it keeps them running; closing a tab ends its shell.
  */
-export function TerminalPanel({ settings, actions, onHide }) {
+export function TerminalPanel({ settings, actions, onHide, side = 'bottom' }) {
   const panel = useRef(null);
-  // The panel's height: dragged at its top edge, kept in the settings.
+  const right = side === 'right';
+  // The panel's height under the file (dragged at its top edge), or its width beside it (at its
+  // left edge; 0 = 40% of the window), kept in the settings.
   const height = Math.max(120, settings.terminalHeight || 280);
+  const width = settings.terminalWidth > 0 ? Math.max(240, settings.terminalWidth) : null;
   const resize = (e) => {
     e.preventDefault();
+    const startX = e.clientX;
     const startY = e.clientY;
-    const start = panel.current.offsetHeight;
+    const start = right ? panel.current.offsetWidth : panel.current.offsetHeight;
     let next = start;
+    document.body.classList.add(right ? 'resizing-x' : 'resizing-y');
     const move = (ev) => {
-      next = Math.round(Math.max(120, Math.min(innerHeight * 0.75, start + startY - ev.clientY)));
-      panel.current.style.height = `${next}px`;
+      if (right) {
+        next = Math.round(Math.max(240, Math.min(innerWidth * 0.75, start + startX - ev.clientX)));
+        panel.current.style.width = `${next}px`;
+      } else {
+        next = Math.round(Math.max(120, Math.min(innerHeight * 0.75, start + startY - ev.clientY)));
+        panel.current.style.height = `${next}px`;
+      }
     };
     const up = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
-      saveSettings({ terminalHeight: next });
+      document.body.classList.remove('resizing-x', 'resizing-y');
+      saveSettings(right ? { terminalWidth: next } : { terminalHeight: next });
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
@@ -564,6 +575,9 @@ export function TerminalPanel({ settings, actions, onHide }) {
     const s = activeTerminal();
     const { last, lastText } = actions.terminalChoices();
     return [
+      right
+        ? { label: 'Put it under the file', icon: 'chevronDown', run: () => actions.terminalSide(null) }
+        : { label: 'Put it on the right of the file', icon: 'columns', hint: 'The file and the command line side by side', run: () => actions.terminalSide('right') },
       { label: 'Open a Terminals tab', icon: 'terminal', hint: 'Full size, several terminals; it comes back as it was (Ctrl+Shift+`)', run: () => actions.openTerminalsTab() },
       s && { label: 'Move this terminal to a Terminals tab', icon: 'arrowRight', hint: 'Its shell keeps running', run: () => actions.openTerminalsTab({ move: s }) },
       { separator: true },
@@ -572,13 +586,14 @@ export function TerminalPanel({ settings, actions, onHide }) {
       last.length > 0 && { label: 'Reopen the last session', icon: 'history', hint: lastText, run: () => actions.reopenTerminals(last) },
     ];
   };
-  return html`<section class="terminal-panel" ref=${panel} style=${{ height: `${height}px` }} aria-label="Terminal">
-    <div class="terminal-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the terminal" onPointerDown=${resize} />
+  return html`<section class="terminal-panel ${right ? 'right' : ''}" ref=${panel} style=${right ? (width ? { width: `${width}px` } : undefined) : { height: `${height}px` }} aria-label="Terminal">
+    <div class="terminal-resize" role="separator" aria-orientation=${right ? 'vertical' : 'horizontal'} aria-label="Resize the terminal"
+      onPointerDown=${resize} onDblClick=${() => saveSettings(right ? { terminalWidth: 0 } : { terminalHeight: 280 })} />
     <${TerminalDeck} host=${PANEL} settings=${settings} actions=${actions}
       lead=${html`<${Icon} name="terminal" size=${15} />`}
       empty=${html`<${TerminalAgain} actions=${actions} />`}
       tools=${html`<button type="button" class="btn ghost sm terminal-tasks" title="Tasks (Ctrl+Shift+B): the project's npm scripts, Makefile targets, pyproject and Composer scripts" onClick=${() => actions.showTasks()}><${Icon} name="play" size=${14} /><span class="hide-narrow">Tasks</span></button>
         <${MenuButton} label="More: Terminals tabs, saved sessions" icon="more" items=${moreItems} />
-        <button type="button" class="icon-btn sm" aria-label="Hide the terminal" title="Hide (Ctrl+\`); the shells keep running" onClick=${onHide}><${Icon} name="chevronDown" size=${16} /></button>`} />
+        <button type="button" class="icon-btn sm" aria-label="Hide the terminal" title="Hide (Ctrl+\`); the shells keep running" onClick=${onHide}><${Icon} name=${right ? 'chevronRight' : 'chevronDown'} size=${16} /></button>`} />
   </section>`;
 }

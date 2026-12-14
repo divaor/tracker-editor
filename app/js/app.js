@@ -26,7 +26,9 @@ import { withEols } from './textBytes.js';
 import { connIcon, connLabel, hasShell, isContentPath, isRemotePath, KINDS, kindOfKey, remoteAddress, remoteParts, remoteRoot, toRemoteUri } from './where.js';
 import { onServers, placeKinds, refreshPlaceKinds, refreshServers, server, servers, watchServers } from './servers.js';
 import { HostKeyDialog, PromptDialog, ServerDialog, SshImportDialog } from './ui/servers.js';
-import { activeTerminal, allTerminals, applyTerminalFont, focusedTerminal, focusTerminal, localShells, moveTerminalTo, nextEnd, onTerminals, openTerminal, PANEL, terminalFontSize, terminalOfElement, terminalTextSize, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, unsplitTerminals } from './terminals.js';
+import { activeTerminal, allTerminals, applyTerminalFont, focusedTerminal, focusTerminal, localShells, moveTerminalTo, nextEnd, onTerminals, openTerminal, PANEL, terminalFontSize, terminalOfElement, terminalTextSize, renameTerminal, retheme, runAndWait, runInTerminal, setActiveTerminal, setKeyHandler, setPathHandler, setRefHandler, setToggleHandler, showTerminalOn, splitTerminals, terminalFolder, terminals, terminalsAvailable, terminalText, terminalVariables, typeInTerminal, typeTerminalText, terminalShown as terminalOnScreen, terminalLabel, unsplitTerminals } from './terminals.js';
+import { commandText, sendAt } from './terminalSend.js';
+import { closeFloat, floatAvailable, floatFile, floatingKey, refreshFloat } from './ui/floatFile.js';
 import { parseRunCommands, quoteFor, runCommandFor, runLine, wslPath } from './runFile.js';
 import { detectFramework, firstMessageLine, FRAMEWORKS, looksLikeTestFile, parseOutput, parseReport, placeFailures, reportExt, summaryText, testAt, testCommand, testLanguage, testsInFile, testStates } from './testRun.js';
 import { TestsPanel } from './ui/tests.js';
@@ -1972,6 +1974,16 @@ export function App() {
   const [terminalFocus, setTerminalFocus] = useState(false);
   const keyboardUp = useRef(false);
   const coarse = useMedia('(pointer: coarse)') || isAndroidApp();
+  // The terminal panel on the right of the file (setting terminalSide): only where the window is wide enough.
+  const roomBeside = useMedia('(min-width: 900px)');
+  const terminalBeside = settings.terminalSide === 'right' && roomBeside;
+  // The floating file follows the theme and text size, and goes with the page.
+  useEffect(() => refreshFloat({ dark: resolvedTheme(settings.theme) === 'dark' }), [settings.theme, settings.fontSize]);
+  useEffect(() => {
+    const away = () => closeFloat();
+    addEventListener('pagehide', away);
+    return () => removeEventListener('pagehide', away);
+  }, []);
   const [lineMenu, setLineMenu] = useState(null);
   // The text's right-click menu: { key, x, y, onName, hasSelection, readOnly, language } (editor.js onTextMenu).
   const [textMenu, setTextMenu] = useState(null);
@@ -4909,6 +4921,114 @@ export function App() {
     requestAnimationFrame(() => focusTerminal(there));
   };
   /**
+   * Send to the terminal (0.65; Mod+Shift+Enter, the text menu, the floating file's ▶): `text`, else
+   * the selection, else the cursor's line (terminalSend.js: a Markdown block from its fence line, a
+   * line's one `code` span), typed into the terminal typed in last (else the panel's, else a new
+   * one where the file is) and run. With a line, the cursor goes on to the next one, so pressing
+   * again runs the next command. The text keeps the focus.
+   */
+  actions.sendToTerminal = async ({ text = null, key = null } = {}) => {
+    if (!terminalsAvailable()) return toast('Sending to a terminal works in the desktop app and the Android app.');
+    const host = hostRef.current;
+    let send = text;
+    let tabKey = key;
+    if (send == null) {
+      const ctx = host?.codeContext(key);
+      if (!ctx) return toast('Open a file first: its line goes to the terminal.');
+      tabKey = ctx.key;
+      const picked = host.selectionText();
+      if (picked.trim() && ctx.selection) send = commandText(picked);
+      else {
+        const markdown = /markdown/i.test(ctx.language || '') || /\.(md|markdown|mdx)$/i.test(store.session.active ?? '');
+        const at = sendAt(ctx.text, ctx.pos, { markdown });
+        send = at.text;
+        if (at.next != null) host.placeCursor(at.next, ctx.key);
+      }
+    } else send = commandText(send);
+    if (!send) return toast('Nothing to send on this line: the cursor went on to the next one.', { timeout: 2500 });
+    let s = focusedTerminal();
+    if (!s || s.exited || s.closed) s = terminals().find((x) => !x.exited && !x.closed) ?? null;
+    if (!s) {
+      const k = parseKey(tabKey ?? store.session.active);
+      const dir = k?.kind === 'disk' && !isContentPath(k.path) ? parentDir(k.path) : actions.localTerminalDir();
+      const connId = isRemotePath(dir) ? remoteParts(dir).id : 'local';
+      s = await actions.openTerminal(connId, isRemotePath(dir) ? remoteParts(dir).path : dir);
+      if (!s || s.exited) return;
+    }
+    if (s.host === PANEL) {
+      setTerminalShown(true);
+      setActiveTerminal(s);
+    }
+    typeTerminalText(s, send, { enter: true });
+    if (!terminalOnScreen(s)) toast(`Sent to ${terminalLabel(s)}.`, { timeout: 2000 });
+    if (tabKey && text == null) requestAnimationFrame(() => (host?.focusKey(tabKey) ? null : host?.focus()));
+  };
+  /**
+   * Float this file (0.65, ui/floatFile.js): a small window on top of the others, read only and
+   * following the file, with Copy and Run on each line: to copy commands from while typing them in
+   * a terminal (Tinta's or another app's). Not for a file locked with a password (its text would stay
+   * there when it locks), an encrypted one this device cannot read, documents or diagrams.
+   */
+  actions.floatFile = async (key = store.session.active) => {
+    if (!floatAvailable()) return toast(isAndroidApp() ? 'A floating file is in the desktop app.' : 'A floating window needs the desktop app, or Chrome or Edge on a computer.', { timeout: 6000 });
+    const k = parseKey(key);
+    if (!k || !['file', 'repo', 'disk'].includes(k.kind)) return toast('Open a file first: it is the one that floats.');
+    if (locks.isLocked(key) || isLockedName(tabName(key)) || (k.kind === 'disk' && lockedDisk(k.path))) return toast('A file locked with a password does not float: its text would stay in that window after it locks.');
+    if (k.kind === 'file' && store.isSealed(k.id)) return toast('Unlock the file first (it is encrypted).');
+    if ((k.kind === 'disk' && store.diskTab(k.path)?.doc) || (k.kind === 'repo' && store.repoTab(k.path)?.doc)) return toast('Documents show as they look in Tinta; a floating file is for text.');
+    hostRef.current?.flushAll();
+    const read = () => {
+      const kept = hostRef.current?.stateOf(key)?.doc;
+      if (k.kind === 'file') {
+        const f = store.get(k.id);
+        return !f || f.deleted ? null : (kept ?? store.text(k.id));
+      }
+      if (k.kind === 'disk') {
+        const tab = store.diskTab(k.path);
+        return tab ? (kept ?? tab.text ?? '') : null;
+      }
+      const tab = store.repoTab(k.path);
+      return tab ? (kept ?? tab.text ?? store.docText(k.path) ?? '') : null;
+    };
+    const first = read();
+    if (first == null) return toast('That file is not open any more.');
+    const name = tabName(key);
+    const language = k.kind === 'file' ? (store.get(k.id)?.language ?? '') : '';
+    const ok = await floatFile({
+      key,
+      name,
+      language,
+      text: String(first),
+      markdown: /\.(md|markdown|mdx)$/i.test(name) || /markdown/i.test(language),
+      dark: resolvedTheme(getSettings().theme) === 'dark',
+      watch: (fn) => {
+        let last = first;
+        const check = () => {
+          if (locks.isLocked(key)) return void (closeFloat(key));
+          const now = read();
+          if (now === last) return;
+          last = now;
+          fn(now == null ? null : String(now));
+        };
+        const offText = hostRef.current?.watchText(key, check);
+        const offStore = store.subscribe(check);
+        return () => (offText?.(), offStore?.());
+      },
+      onSend: terminalsAvailable() ? (text) => actions.sendToTerminal({ text }) : null,
+      onShow: () => actions.activate(key),
+      options: getSettings().floatFile ?? {},
+      onOptions: (patch) => saveSettings({ floatFile: { ...(getSettings().floatFile ?? {}), ...patch } }),
+    });
+    if (!ok) toast('The floating window did not open. Try again from the tab’s menu.', { kind: 'error' });
+  };
+  /** The terminal panel on the right of the file, or under it again (setting terminalSide); shown either way. */
+  actions.terminalSide = (side = getSettings().terminalSide === 'right' ? null : 'right') => {
+    if (!terminalsAvailable()) return;
+    saveSettings({ terminalSide: side });
+    if (side === 'right' && !matchMedia('(min-width: 900px)').matches) toast('The terminal goes on the right once the window is wider (900 pixels); until then it stays under the file.', { timeout: 6000 });
+    if (!terminalShown) actions.toggleTerminal();
+  };
+  /**
    * Two terminals side by side, or one again: the one in use and the next; with only one,
    * a second one in the same place on the right.
    */
@@ -6515,6 +6635,9 @@ export function App() {
       'wsl-open': () => actions.pickPlace('wsl'),
       terminal: () => actions.toggleTerminal(),
       'terminal-split': () => actions.splitTerminal(),
+      'terminal-send': () => actions.sendToTerminal(),
+      'terminal-side': () => actions.terminalSide(),
+      'float-file': () => actions.floatFile(),
       'terminal-admin': () => actions.adminTerminal(),
       'linux-terminal': () => actions.linuxTerminal(),
       'terminals-tab': () => actions.terminalsTab(),
@@ -6862,6 +6985,7 @@ export function App() {
         html`<${FilterBar} key=${activeKey} tabKey=${activeKey} actions=${actions} onClose=${actions.toggleFilter} />`}
         ${dictating && dictating === activeKey && html`<${DictationBar} lang=${settings.dictationLang} onPhrase=${actions.dictate} onStop=${actions.stopDictation} />`}
         ${typingJob && html`<${TypeOutPanel} job=${typingJob} onStop=${() => window.desktop?.typing?.stop()} />`}
+        <div class="editor-row">
         <div class="editor-area ${showPreview ? 'split' : ''} ${showPreview && previewFull ? 'preview-full' : ''} ${shownPanes.length ? 'panes-split' : ''} ${compare ? 'comparing' : ''} ${settings.whereFrame && activeKey ? 'framed' : ''}"
           data-kind=${kindOfKey(activeKey) ?? undefined} ref=${areaEl} style=${{ '--split': `${((settings.splitRatio || 0.5) * 100).toFixed(2)}%` }} onDragOver=${overArea}>
           <div class="editor-host ${paneDrop === 0 ? 'drop-here' : ''}" ref=${editorEl} style=${shownPanes.length ? { flex: `${paneShares[0]} 1 0px` } : undefined} ...${shownPanes.length || tabOver ? paneDropProps(0) : {}} />
@@ -6915,7 +7039,9 @@ export function App() {
             onReady=${(api) => (diagramApi = api && { ...api, key: activeKey })} />`}
           ${!activeKey && html`<${Welcome} actions=${actions} desktop=${diskAvailable()} hasFiles=${store.live().length + docs.length > 0} configured=${isLocal(settings) || isSyncConfigured(settings)} />`}
         </div>
-        ${terminalShown && !(coarse && activeTerminalsTab()) && html`<${TerminalPanel} settings=${settings} actions=${actions} onHide=${() => (setTerminalShown(false), focusMain())} />`}
+        ${terminalShown && terminalBeside && html`<${TerminalPanel} side="right" settings=${settings} actions=${actions} onHide=${() => (setTerminalShown(false), focusMain())} />`}
+        </div>
+        ${terminalShown && !terminalBeside && !(coarse && activeTerminalsTab()) && html`<${TerminalPanel} settings=${settings} actions=${actions} onHide=${() => (setTerminalShown(false), focusMain())} />`}
         <${ReadAloudBar} />
         ${keysShown
           ? html`<${TerminalKeys} host=${keysShown} actions=${actions} />`

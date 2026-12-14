@@ -3,7 +3,7 @@
 // with the OS keychain, opens and saves files on disk, forwards requests to a
 // local model server (no CORS setup needed), opens tracker-editor:// links
 // from the tracker, and lets the app save and sync before the window closes.
-const { app, BrowserWindow, ClipboardItem, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, protocol, safeStorage, screen, shell } = require('electron');
+const { app, BrowserWindow, ClipboardItem, Menu, Notification, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, shell } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -3449,7 +3449,15 @@ function loadPrefs() {
     }),
     // Projects' settings files trusted or not (project:trust), by path with their text's hash.
     projectTrust: projectSettings.cleanTrust(saved.projectTrust),
+    // The floating file's window: on top or not, and where it was left.
+    float: cleanFloat(saved.float),
   };
+}
+function cleanFloat(f) {
+  const b = f?.bounds;
+  const num = (n) => Number.isFinite(n) ? Math.round(n) : null;
+  const bounds = b && [b.x, b.y, b.width, b.height].every((n) => num(n) !== null) ? { x: num(b.x), y: num(b.y), width: num(b.width), height: num(b.height) } : null;
+  return { onTop: f?.onTop !== false, ...(bounds ? { bounds } : {}) };
 }
 const prefsState = () => ({
   background: prefs.background,
@@ -4026,6 +4034,73 @@ function restoreBounds() {
   return visible ? { ...saved.bounds, maximized: saved.maximized } : defaults;
 }
 
+// ---- The floating file (0.65): one window, always on top unless unpinned, where it was left. ----
+const FLOAT_NAME = 'tinta-float';
+let floatWindow = null;
+let floatAllowed = 0;
+function floatWindowOptions() {
+  const kept = prefs.float?.bounds;
+  // Where it was left, when that is still on a screen.
+  const onScreen = kept && screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return kept.x + 60 < a.x + a.width && kept.x + kept.width - 60 > a.x && kept.y >= a.y - 10 && kept.y + 40 < a.y + a.height;
+  });
+  return {
+    width: Math.max(260, kept?.width ?? 460),
+    height: Math.max(180, kept?.height ?? 620),
+    ...(onScreen ? { x: kept.x, y: kept.y } : {}),
+    minWidth: 260,
+    minHeight: 180,
+    title: 'Tinta',
+    icon: path.join(APP_DIR, 'icons', 'icon-512.png'),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1f22' : '#f6f5f1',
+    autoHideMenuBar: true,
+    fullscreenable: false,
+    alwaysOnTop: prefs.float?.onTop !== false,
+    webPreferences: { preload: path.join(__dirname, 'floatPreload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+  };
+}
+function setUpFloat(win) {
+  if (floatWindow && floatWindow !== win && !floatWindow.isDestroyed()) floatWindow.destroy();
+  floatWindow = win;
+  // The app's menu keys are the main window's: none here (Windows, Linux).
+  if (process.platform !== 'darwin') win.setMenu(null);
+  if (prefs.float?.onTop !== false) win.setAlwaysOnTop(true, 'floating');
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  let timer = null;
+  const save = () => {
+    if (win.isDestroyed() || win.isMinimized()) return;
+    prefs.float = { ...prefs.float, bounds: win.getNormalBounds() };
+    writeJson('prefs.json', prefs);
+  };
+  const keep = () => {
+    clearTimeout(timer);
+    timer = setTimeout(save, 400);
+  };
+  // move/resize (every system; moved/resized are only macOS's and Windows'), and on closing.
+  win.on('move', keep);
+  win.on('resize', keep);
+  win.on('close', save);
+  win.on('closed', () => {
+    clearTimeout(timer);
+    if (floatWindow === win) floatWindow = null;
+  });
+}
+ipcMain.handle('float:on-top', guard((_e, on) => {
+  prefs.float = { ...prefs.float, onTop: Boolean(on) };
+  writeJson('prefs.json', prefs);
+  if (floatWindow && !floatWindow.isDestroyed()) floatWindow.setAlwaysOnTop(Boolean(on), 'floating');
+  return Boolean(on);
+}));
+ipcMain.handle('float:allow', guard((event) => {
+  if (event.senderFrame !== mainWindow?.webContents.mainFrame) throw new Error('Not allowed');
+  floatAllowed = Date.now() + 2000;
+  return true;
+}));
+ipcMain.handle('float:state', guard(() => ({ onTop: prefs.float?.onTop !== false })));
+ipcMain.handle('float:show-main', guard(() => showWindow()));
+
 function showWindow() {
   if (!mainWindow) return createWindow();
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -4035,6 +4110,12 @@ function showWindow() {
 
 function send(command) {
   if (!mainWindow) return;
+  // The floating file has the focus (a menu's key on macOS, where the menu is the app's): Close
+  // Tab closes it, the rest is the main window's and waits for it (it does not jump in front).
+  if (floatWindow && !floatWindow.isDestroyed() && floatWindow.isFocused()) {
+    if (command === 'close-tab') floatWindow.close();
+    return;
+  }
   showWindow();
   mainWindow.webContents.send('command', command);
 }
@@ -4105,7 +4186,15 @@ function createWindow() {
     }
   });
 
-  mainWindow.webContents.setWindowOpenHandler(({ url, referrer }) => {
+  mainWindow.webContents.setWindowOpenHandler(({ url, frameName, referrer }) => {
+    // The floating file (0.65, ui/floatFile.js): an empty window the app opens by name and fills
+    // itself (same origin: the page draws into it), always on top. An empty window says nothing of
+    // who opened it, so the app's page asks first (float:allow, its own frame only) and that lets
+    // one through within two seconds.
+    if (frameName === FLOAT_NAME && (url === 'about:blank' || url === '') && floatAllowed > Date.now()) {
+      floatAllowed = 0;
+      return { action: 'allow', overrideBrowserWindowOptions: floatWindowOptions() };
+    }
     // From a page the preview runs (allow-popups): at most one a second, as the frame's links. A
     // popup opened with noreferrer says nothing of where it came from: anything not from the app
     // itself is held to the same pace, so a page's script cannot open tab after tab.
@@ -4113,6 +4202,11 @@ function createWindow() {
     else if (isSafeExternal(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  mainWindow.webContents.on('did-create-window', (win, { frameName }) => {
+    if (frameName !== FLOAT_NAME) return void win.destroy();
+    setUpFloat(win);
+  });
+  mainWindow.on('closed', () => floatWindow && !floatWindow.isDestroyed() && floatWindow.destroy());
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (url.startsWith(`${APP_ORIGIN}/`)) return;
     event.preventDefault();

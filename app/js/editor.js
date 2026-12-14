@@ -700,6 +700,59 @@ export function createCompareView(parent, { left, right, name = '', language = '
 }
 
 /**
+ * A file shown in a floating window (0.65, ui/floatFile.js): read-only, kept up to date with
+ * `setText` (only what changed is replaced, so where it is scrolled to stays), its lines numbered
+ * and colored, Ctrl+F finds, Ctrl+C with nothing selected copies the line. `parent` may be in
+ * another window's document: CodeMirror puts its styles there.
+ */
+export function createFloatView(parent, { text = '', name = '', language = '', dark = false, wrap = true }) {
+  const lang = new Compartment();
+  const look = new Compartment();
+  const wrapping = new Compartment();
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: text,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightActiveLine(),
+        highlightSpecialChars(),
+        drawSelection(),
+        EditorState.readOnly.of(true),
+        EditorState.allowMultipleSelections.of(true),
+        highlightSelectionMatches({ minSelectionLength: 2 }),
+        search({ top: true, createPanel: createSearchPanel, scrollToMatch }),
+        keymap.of([...searchKeymap, ...defaultKeymap]),
+        look.of(textLook(dark)),
+        wrapping.of(wrap ? EditorView.lineWrapping : []),
+        lang.of([]),
+        EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', 'aria-label': `${name} (read only)` }),
+      ],
+    }),
+  });
+  const desc = findLanguage(name, language);
+  desc?.load().then((support) => view.dispatch({ effects: lang.reconfigure(support) }), () => {});
+  return {
+    view,
+    setText(next) {
+      const now = view.state.doc.toString();
+      if (next === now) return;
+      // Only the part that changed: what is above and below it keeps its place.
+      let start = 0;
+      const max = Math.min(now.length, next.length);
+      while (start < max && now.charCodeAt(start) === next.charCodeAt(start)) start++;
+      let end = 0;
+      while (end < max - start && now.charCodeAt(now.length - 1 - end) === next.charCodeAt(next.length - 1 - end)) end++;
+      view.dispatch({ changes: { from: start, to: now.length - end, insert: next.slice(start, next.length - end) } });
+    },
+    setWrap: (on) => view.dispatch({ effects: wrapping.reconfigure(on ? EditorView.lineWrapping : []) }),
+    setDark: (on) => view.dispatch({ effects: look.reconfigure(textLook(on)) }),
+    destroy: () => view.destroy(),
+  };
+}
+
+/**
  * Two texts compared and edited side by side (a comparison's tab). Both sides can be edited
  * (unless `readOnly.left` / `.right`); on the ends of each change's ribbon, » and « copy it to
  * the other side, and Alt+→ / Alt+← copy the change at the cursor; Alt+↓ / Alt+↑ go to the next /
@@ -1054,6 +1107,23 @@ function nameAtPoint(v, x, y) {
 export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpenLink, onOpenRef, onDefinition, onTextMenu, onSuggest, onNextEdit, onImage, onPasteFiles, onPastePath, onProblems, onProblemAction, onDrop, onLineMenu, onGitMark, onGitChange, onBlame, onTestMark, onBreakpointClick, onBreakpointsMoved, crumbPlace, onCrumbMenu, linkTargets, settings }) {
   const states = new Map(); // key → EditorState
   const scroll = new Map(); // key → scroll position
+  const textWatchers = new Map(); // key → Set of functions called when its text changes in a view (watchText)
+  // A view hidden (another tab in the editor's place: a Terminals tab, Settings, a document; the
+  // preview's full view) has no height, and the browser takes its scroll back to the top and says
+  // so: that is not where the person left the file (0.65: a file came back at its first line).
+  // Shown again with the same tab, it goes back to where it was.
+  const keepPlace = (v, keyOf) => {
+    let hidden = !v.scrollDOM.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (!v.scrollDOM.clientHeight) return void (hidden = true);
+      if (!hidden) return;
+      hidden = false;
+      const top = scroll.get(keyOf());
+      if (top != null && Math.abs(v.scrollDOM.scrollTop - top) > 1) v.scrollDOM.scrollTop = top;
+    });
+    watch.observe(v.scrollDOM);
+    return () => watch.disconnect();
+  };
   const pending = new Map(); // key → timer for onChange
   const lang = new Compartment();
   const theme = new Compartment();
@@ -1441,10 +1511,11 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
           } else pending.set(key, setTimeout(() => flush(key), 250));
         }
         if (update.docChanged || update.selectionSet) report(update.state, key);
+        if (update.docChanged) textWatchers.get(key)?.forEach((fn) => fn());
       }),
       EditorView.contentAttributes.of({ spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
       EditorView.domEventHandlers({
-        scroll: (_e, v) => scroll.set(key, v.scrollDOM.scrollTop),
+        scroll: (_e, v) => void (v.scrollDOM.clientHeight && scroll.set(key, v.scrollDOM.scrollTop)),
         // Files copied in another app (Explorer, Finder): `onPasteFiles` may open them where they
         // are (true: taken). An image (and no text) pasted or dropped: `onImage` reads its text
         // instead of inserting bytes. A path alone is pasted as text, and `onPastePath` offers it.
@@ -1537,6 +1608,7 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
   }
 
   const view = new EditorView({ parent, state: EditorState.create({ doc: '' }) });
+  keepPlace(view, () => active);
   view.dom.addEventListener('focusin', () => (focusedView = null));
   // CodeMirror's own style sets `display: flex !important`, which beats the
   // hidden attribute, so hiding needs an inline !important rule.
@@ -1548,9 +1620,10 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
     if (keep) {
       states.set(p.key, p.view.state);
       flush(p.key);
-      scroll.set(p.key, p.view.scrollDOM.scrollTop);
+      if (p.view.scrollDOM.clientHeight) scroll.set(p.key, p.view.scrollDOM.scrollTop);
     }
     if (focusedView === p.view) focusedView = null;
+    p.unwatch?.();
     p.view.destroy();
   };
   // The pane showing `key` beside the main one, if one does, goes (the main pane takes it, or it closed).
@@ -1584,7 +1657,7 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
       if (active && active !== key) {
         flush(active);
         states.set(active, view.state);
-        scroll.set(active, view.scrollDOM.scrollTop);
+        if (view.scrollDOM.clientHeight) scroll.set(active, view.scrollDOM.scrollTop);
       }
       let created = false;
       if (!states.has(key)) {
@@ -1604,6 +1677,7 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
       if (active) {
         flush(active);
         states.set(active, view.state);
+        if (view.scrollDOM.clientHeight) scroll.set(active, view.scrollDOM.scrollTop);
       }
       active = null;
       setVisible(false);
@@ -1787,7 +1861,7 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
           // Its element shows another tab now: this one's state is kept, the view taken over below.
           states.set(p.key, p.view.state);
           flush(p.key);
-          scroll.set(p.key, p.view.scrollDOM.scrollTop);
+          if (p.view.scrollDOM.clientHeight) scroll.set(p.key, p.view.scrollDOM.scrollTop);
           p.key = null;
         } else {
           extra.splice(extra.indexOf(p), 1);
@@ -1810,6 +1884,8 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
             const v = new EditorView({ parent: s.el, state: states.get(s.key) });
             v.dom.addEventListener('focusin', () => (focusedView = v));
             p = { key: s.key, el: s.el, view: v };
+            const made = p;
+            p.unwatch = keepPlace(v, () => made.key);
           }
           const top = scroll.get(s.key);
           const pane = p;
@@ -2356,6 +2432,21 @@ export function createEditorHost(parent, { onChange, onCursor, onShortcut, onOpe
       if (!key || !v) return null;
       const { state } = v;
       return { key, text: state.doc.toString(), pos: state.selection.main.head, selection: state.sliceDoc(state.selection.main.from, state.selection.main.to), language: state.facet(languageName), symbols: outlineOf(state) };
+    },
+
+    /** Calls `fn` each time the text of tab `key` changes in a view (typing, a reload); returns how to stop. */
+    watchText(key, fn) {
+      if (!textWatchers.has(key)) textWatchers.set(key, new Set());
+      textWatchers.get(key).add(fn);
+      return () => textWatchers.get(key)?.delete(fn);
+    },
+
+    /** Puts the cursor at `pos` in the pane typed in last (or the one showing `of`), scrolling only as far as it needs. */
+    placeCursor(pos, of = null) {
+      const { key, view: v } = of ? { key: of, view: viewOf(of) } : current();
+      if (!key || !v) return;
+      const at = Math.max(0, Math.min(pos, v.state.doc.length));
+      v.dispatch({ selection: { anchor: at }, scrollIntoView: true, userEvent: 'select' });
     },
 
     /** Selects `ranges` ([{ from, to }]) in the pane typed in last (or the one showing `of`), the one at `main` as the main one. */
