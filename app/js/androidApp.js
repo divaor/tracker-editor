@@ -632,6 +632,7 @@ function install() {
     // Two folders compared, and two panes (as on the desktop).
     compare: {
       scan: (left, right, opts) => nodeInvoke('compare:scan', left, right, opts),
+      scanPart: (root, rels, opts) => nodeInvoke('compare:scan-part', root, rels, opts),
       same: (left, right, rels) => nodeInvoke('compare:same', left, right, rels),
       copy: (from, to, rels) => nodeInvoke('compare:copy', from, to, rels),
       remove: (root, rels) => nodeInvoke('compare:remove', root, rels),

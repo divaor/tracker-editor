@@ -1684,6 +1684,7 @@ function useActions({ hostRef, setView, setPanel, setDialog, setSidebar, setComp
         if (Boolean(store.compare(id)?.dirty) !== dirty) store.updateCompare(id, { dirty });
       },
       compareScan: (left, right, opts) => window.desktop.compare.scan(left, right, opts),
+      compareScanPart: window.desktop?.compare?.scanPart ? (root, rels, opts) => window.desktop.compare.scanPart(root, rels, opts) : null,
       compareSame: (left, right, rels) => window.desktop.compare.same(left, right, rels),
       async compareCopy(from, to, rels) {
         const r = await window.desktop.compare.copy(from, to, rels);

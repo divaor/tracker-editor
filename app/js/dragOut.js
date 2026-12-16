@@ -48,6 +48,19 @@ export function startDragOut(key, item) {
 export const draggedTab = () => current?.key ?? null;
 export const draggedPaths = () => current?.paths ?? [];
 
+/**
+ * The drop effect to ask for over a target: `want` ('move' or 'copy') when the drag allows it, else
+ * one it does. A drop whose effect the drag does not allow never comes, and this app's own file drag
+ * (`webContents.startDrag`) allows only copy and link on Windows and Linux: until 0.66.1 a file or
+ * folder dragged onto a folder in Folders asked for move, and nothing happened. The drop handlers
+ * decide what to do by the keys, not by this.
+ */
+export function dropEffectFor(dataTransfer, want) {
+  const allowed = String(dataTransfer?.effectAllowed ?? 'all').toLowerCase();
+  const allows = (effect) => allowed === 'all' || allowed === 'uninitialized' || allowed.includes(effect);
+  return [want, 'copy', 'move', 'link'].find(allows) ?? want;
+}
+
 /** Called when the drag that was started here ends; returns the unsubscribe function. */
 export function onDragOutEnd(callback) {
   ended.add(callback);

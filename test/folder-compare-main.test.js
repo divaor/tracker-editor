@@ -58,3 +58,35 @@ test('paths inside a folder are made of plain names only', () => {
 test('what to copy, by the folder it goes into', () => {
   assert.deepEqual([...fc.byParent(['a.txt', 'src/b.js', 'src/c.js', 'src/deep/d.js'])], [['', ['a.txt']], ['src', ['src/b.js', 'src/c.js']], ['src/deep', ['src/deep/d.js']]]);
 });
+
+test('only some places listed again (0.66.1): here, with what is under a folder and what is gone', async () => {
+  const root = tree({ 'a.txt': 'a', 'src/b.js': 'bb', 'src/deep/c.js': 'ccc', 'src/node_modules/x.js': '', 'other/z.txt': 'z' });
+  const io = { remote: null, isRemote, skip: fc.skipper() };
+  const got = await fc.listParts(root, ['a.txt', 'src', 'gone.txt', 'other/missing'], io);
+  assert.deepEqual(Object.keys(got.entries).sort(), ['a.txt', 'src', 'src/b.js', 'src/deep', 'src/deep/c.js']);
+  assert.equal(got.entries['src/deep/c.js'].size, 3);
+  assert.deepEqual(got.gone.sort(), ['gone.txt', 'other/missing']);
+  await assert.rejects(fc.listParts(root, ['src'], { ...io, max: 2 }), /More than 2 files and folders/);
+});
+
+test('only some places listed again on a server: one listing per folder, exact times for FTP, trees for folders', async () => {
+  const listed = [];
+  const remote = {
+    list: async (uri) => (listed.push(uri), {
+      entries: uri.endsWith('/up')
+        ? [{ name: 'Dev_Files', dir: true, size: 0, mtimeMs: 1 }, { name: 'a.php', dir: false, size: 4, mtimeMs: 60000, approxTime: true }, { name: 'b.php', dir: false, size: 2, mtimeMs: 7 }, { name: 'ln', dir: false, link: true }]
+        : [],
+    }),
+    entry: async (uri) => ({ dir: false, size: 4, mtimeMs: uri.endsWith('a.php') ? 61234 : 0 }),
+    listTree: async (uri, skip) => (skip('.git') ? { 'index.php': { dir: false, size: 9, mtimeMs: 3 } } : {}),
+  };
+  const got = await fc.listParts('remote://box/srv', ['up/Dev_Files', 'up/a.php', 'up/b.php', 'up/ln'], { remote, isRemote, skip: fc.skipper() });
+  assert.deepEqual(listed, ['remote://box/srv/up']);
+  assert.deepEqual(got.entries, {
+    'up/Dev_Files': { dir: true, size: 0, mtimeMs: 1 },
+    'up/Dev_Files/index.php': { dir: false, size: 9, mtimeMs: 3 },
+    'up/a.php': { dir: false, size: 4, mtimeMs: 61234 },
+    'up/b.php': { dir: false, size: 2, mtimeMs: 7 },
+  });
+  assert.deepEqual(got.gone, ['up/ln']);
+});

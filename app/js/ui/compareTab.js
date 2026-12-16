@@ -1,12 +1,12 @@
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/preact-htm.js';
 import { createMergeEditor } from '../editor.js';
-import { childPath, choicePlan, compareListings, copyPlan, countStates, folderChoices, nextDifference, PRESET_HINTS, PRESET_LABELS, presetChoices, setChoice, SHOW, SHOW_LABELS, STATE_LABELS, SYNC_PRESETS, toCheck, treeRows, withChecks } from '../folderCompare.js';
+import { childPath, choicePlan, compareListings, copiedSame, copyPlan, countStates, folderChoices, nextDifference, partsToRead, PRESET_HINTS, PRESET_LABELS, presetChoices, relInRoot, setChoice, SHOW, SHOW_LABELS, STATE_LABELS, SYNC_PRESETS, toCheck, treeRows, withChecks, withParts } from '../folderCompare.js';
 import { formatBytes, formatDateTime, shortDate } from '../format.js';
 import { pathName, sideName, sideWhere } from '../compares.js';
 import { upOf } from '../folders.js';
 import { getSettings, resolvedTheme, saveSettings } from '../settings.js';
 import { diskKey } from '../store.js';
-import { onTransfers, running } from '../transfers.js';
+import { onTransfers, running, transfers } from '../transfers.js';
 import { connIcon, isRemotePath, remoteParts } from '../where.js';
 import { server } from '../servers.js';
 import { isAndroidApp } from '../platform.js';
@@ -249,8 +249,63 @@ function FoldersTab({ id, record, settings, actions }) {
       stale = true;
     };
   }, [left, right, tick, opts.all, opts.hidden]);
-  // A copy to or from a server ends in the background: list again.
-  useEffect(() => onTransfers((_jobs, job) => job && !running(job) && setTick((t) => t + 1)), []);
+  // After a copy or a deletion (0.66.1): only the places it touched are listed again, on the side
+  // they went to (both whole trees took minutes on FTP). `reads`: [{ side, parts, copied? }];
+  // what was copied is the same on both sides now (not compared byte for byte again). A failure
+  // reads both folders as before.
+  const scanNow = useRef(scan);
+  scanNow.current = scan;
+  const [refreshing, setRefreshing] = useState(false);
+  const readParts = async (reads) => {
+    const todo = reads.filter((r) => r.parts.length);
+    if (!todo.length) return;
+    if (!scanNow.current || scanNow.current.error || !actions.compareScanPart) return setTick((t) => t + 1);
+    setRefreshing(true);
+    try {
+      const got = [];
+      for (const r of todo) got.push({ ...r, ...(await actions.compareScanPart(record[r.side].path, r.parts, opts)) });
+      const before = scanNow.current;
+      if (!before || before.error) return;
+      const next = { ...before };
+      for (const g of got) next[g.side] = withParts(next[g.side], g.parts, g.entries);
+      scanNow.current = next;
+      setScan(next);
+      const copied = got.flatMap((g) => g.copied ?? []);
+      if (copied.length) setChecked((c) => withChecks(c, compareListings(next.left, next.right), copiedSame(next.left, next.right, copied)));
+    } catch {
+      setTick((t) => t + 1);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const readNow = useRef(readParts);
+  readNow.current = readParts;
+  // Copies to or from a server end in the background: { transfer id → reads }, read when it ends.
+  const waiting = useRef(new Map());
+  const whenDone = (id, reads) => {
+    const job = transfers().find((j) => j.id === id);
+    if (job && !running(job)) return readParts(reads);
+    waiting.current.set(id, reads);
+  };
+  useEffect(
+    () =>
+      onTransfers((_jobs, job) => {
+        if (!job || running(job)) return;
+        const mine = waiting.current.get(job.id);
+        if (mine) {
+          waiting.current.delete(job.id);
+          return readNow.current(mine);
+        }
+        // Another copy into one of these folders (Folders, two panes): what it brought there.
+        for (const side of ['left', 'right']) {
+          const rel = relInRoot(record[side].path, job.dir);
+          if (rel == null || !scanNow.current?.[side]) continue;
+          const rels = (job.names ?? []).filter(Boolean).map((n) => (rel ? `${rel}/${n}` : n));
+          readNow.current([{ side, parts: partsToRead(scanNow.current[side], rels) }]);
+        }
+      }),
+    [left, right],
+  );
 
   const entries = useMemo(() => (scan && !scan.error ? compareListings(scan.left, scan.right, { checked }) : new Map()), [scan, checked]);
   // The files whose contents are being compared (or about to be): left out of the differences
@@ -354,10 +409,13 @@ function FoldersTab({ id, record, settings, actions }) {
     if (replaced && !confirm(`Copy ${list.length} item${list.length === 1 ? '' : 's'} to the ${to}? ${replaced} there ${replaced === 1 ? 'is' : 'are'} replaced (${replacedGo(record, to)}).`)) return;
     setBusy('copy');
     setNote(null);
+    // What the copy touches on the side it goes to, read again when it is done (not both whole folders).
+    const reads = [{ side: to, parts: partsToRead(scan?.[to], list), copied: list }];
     try {
       const r = await actions.compareCopy(record[from].path, record[to].path, list);
       setNote({ text: r?.transfer ? `Copying ${list.length} item${list.length === 1 ? '' : 's'} to the ${to} (see Transfers).` : `Copied ${list.length} item${list.length === 1 ? '' : 's'} to the ${to}.` });
-      if (!r?.transfer) setTick((t) => t + 1);
+      if (r?.transfer) whenDone(r.transfer, reads);
+      else await readParts(reads);
     } catch (err) {
       setNote({ text: message(err), error: true });
     } finally {
@@ -379,22 +437,36 @@ function FoldersTab({ id, record, settings, actions }) {
     let background = false;
     const copied = p.toRight.length + p.toLeft.length;
     const deleted = p.deleteLeft.length + p.deleteRight.length;
+    // Read again afterwards: only what was copied or deleted, on the side it changed.
+    const now = [];
+    const before = scan;
+    const copyEach = async (side, from, to, list) => {
+      for (const part of chunks(list)) {
+        const reads = [{ side, parts: partsToRead(before?.[side], part), copied: part }];
+        const r = await actions.compareCopy(from, to, part);
+        if (r?.transfer) {
+          background = true;
+          whenDone(r.transfer, reads);
+        } else now.push(...reads);
+      }
+    };
     try {
-      for (const part of chunks(p.toRight)) background = Boolean((await actions.compareCopy(left, right, part))?.transfer) || background;
-      for (const part of chunks(p.toLeft)) background = Boolean((await actions.compareCopy(right, left, part))?.transfer) || background;
-      for (const part of chunks(p.deleteLeft)) await actions.compareRemove(left, part);
-      for (const part of chunks(p.deleteRight)) await actions.compareRemove(right, part);
+      await copyEach('right', left, right, p.toRight);
+      await copyEach('left', right, left, p.toLeft);
+      for (const part of chunks(p.deleteLeft)) (await actions.compareRemove(left, part), now.push({ side: 'left', parts: part }));
+      for (const part of chunks(p.deleteRight)) (await actions.compareRemove(right, part), now.push({ side: 'right', parts: part }));
       setSync(null);
       setNote({
         text: background
           ? `Syncing: ${[copied && `${many(copied, 'item')} to copy`, deleted && `${many(deleted, 'item')} deleted`].filter(Boolean).join(', ')}. Copies to and from the server go on in the background (see Transfers).`
           : `Synced: ${[copied && `${many(copied, 'item')} copied`, deleted && `${many(deleted, 'item')} deleted`].filter(Boolean).join(', ')}.`,
       });
+      await readParts(now);
     } catch (err) {
       setNote({ text: message(err), error: true });
+      setTick((t) => t + 1);
     } finally {
       setBusy(null);
-      setTick((t) => t + 1);
     }
   };
 
@@ -541,8 +613,8 @@ function FoldersTab({ id, record, settings, actions }) {
         ${SHOW.map((s) => html`<option value=${s}>${SHOW_LABELS[s]}</option>`)}
       </select>
       <span class="fcmp-chips" aria-live="polite">
-        ${scanning
-          ? html`<span class="fcmp-busy muted small"><span class="spinner" aria-hidden="true" />Reading both folders…</span>`
+        ${scanning || refreshing
+          ? html`<span class="fcmp-busy muted small"><span class="spinner" aria-hidden="true" />${scanning ? 'Reading both folders…' : 'Reading what changed…'}</span>`
           : scan?.error
             ? ''
             : total === 0 && !checking

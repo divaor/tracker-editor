@@ -205,6 +205,7 @@ function install(rec) {
     },
     compare: {
       scan: inv('compare:scan'),
+      scanPart: inv('compare:scan-part'),
       same: inv('compare:same'),
       copy: inv('compare:copy'),
       remove: inv('compare:remove'),

@@ -1,5 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../../vendor/preact-htm.js';
-import { draggedPaths, dropped, isOwnDrop } from '../dragOut.js';
+import { draggedPaths, dropEffectFor, dropped, isOwnDrop } from '../dragOut.js';
 import { baseName, fullCrumbs, isImageName, opensHere, opensInEditor, peekKind, rangeOf, rootOf, selectionSummary, sortsUp, topmost, upOf } from '../folders.js';
 import { formatBytes } from '../format.js';
 import { pathName } from '../compares.js';
@@ -12,6 +12,7 @@ import { isAndroidApp } from '../platform.js';
 import { toast } from './components.js';
 import { FileIcon } from './fileIcon.js';
 import { binName, DeleteDialog, ExistsDialog, NameField } from './folders.js';
+import { existsOptions } from '../existing.js';
 import { FileViewer } from './folderPreview.js';
 import { crumbsScroll, crumbsToEnd } from './folderMenu.js';
 import { Icon } from './icons.js';
@@ -449,9 +450,9 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
   }, [states]);
 
   const after = () => window.dispatchEvent(new CustomEvent('folders:reload'));
-  const copyNow = async (from, paths, target, onExists) => {
+  const copyNow = async (from, paths, target, how) => {
     try {
-      const copies = await bridge.copy(paths, target, { onExists });
+      const copies = await bridge.copy(paths, target, existsOptions(how));
       // To or from a server: in the background (the Transfers card); both are read again when it ends.
       if (copies.transfer) return;
       if (!copies.length) return toast('Nothing was copied: those are there already.');
@@ -459,14 +460,16 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
       const there = paneShowing(target, from);
       if (there) panes[there].current?.select(copies.map((c) => c.to));
       after();
+      // Merged into a folder there (0.66.1): no Undo (files replaced went to the bin, or are gone on a server).
+      if (copies.some((c) => c.merged)) return toast(`Merged into ${pathName(target)}: copied ${count(copies.length)}`);
       toast(`Copied ${count(copies.length)} to ${pathName(target)}`, { timeout: 8000, action: { label: 'Undo', run: () => bridge.trash(copies.map((c) => c.to)).then(reloadAll, fail) } });
     } catch (err) {
       fail(err);
     }
   };
-  const moveNow = async (from, paths, target, onExists) => {
+  const moveNow = async (from, paths, target, how) => {
     try {
-      const moves = await bridge.move(paths, target, { onExists });
+      const moves = await bridge.move(paths, target, existsOptions(how));
       if (moves.transfer) return;
       if (!moves.length) return toast('Nothing was moved: those are there already.');
       actions.followDiskMoves(moves);
@@ -474,6 +477,7 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
       const there = paneShowing(target, from);
       if (there) panes[there].current?.select(moves.map((m) => m.to));
       after();
+      if (moves.some((m) => m.merged)) return toast(`Merged into ${pathName(target)}: moved ${count(moves.length)}`);
       toast(`Moved ${count(moves.length)} to ${pathName(target)}`, {
         timeout: 8000,
         action: {
@@ -505,7 +509,7 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
   const copyIn = async (files, target) => {
     const run = async (onExists) => {
       try {
-        const copies = await bridge.copyIn(files, target, { onExists });
+        const copies = await bridge.copyIn(files, target, existsOptions(onExists));
         if (copies.transfer) return;
         await reloadAll();
         after();
@@ -576,7 +580,7 @@ export function PanesTab({ id, record, settings, actions, star = null }) {
         ev.preventDefault();
         ev.stopPropagation();
         const from = ours?.paths[0] ?? draggedPaths()[0];
-        ev.dataTransfer.dropEffect = from ? dropOperation(from, target, ev) : 'copy';
+        ev.dataTransfer.dropEffect = dropEffectFor(ev.dataTransfer, from ? dropOperation(from, target, ev) : 'copy');
         if (dropAt.side !== side || dropAt.target !== target) setDropAt({ side, target });
       },
       onDragLeave: (ev) => !ev.currentTarget.contains(ev.relatedTarget) && setDropAt((d) => (d.target === target && d.side === side ? { side: null, target: null } : d)),

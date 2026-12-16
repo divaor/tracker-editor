@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { childIn, existingSummary, existingWords, showsLines, unifiedRows } from '../app/js/existing.js';
+import { childIn, existingSummary, existingWords, existsOptions, MERGE_FILE_WAYS, offersMerge, showsLines, unifiedRows } from '../app/js/existing.js';
 import { flatItems, submenu, tidyItems } from '../app/js/ui/menu.js';
 
 const require = createRequire(import.meta.url);
@@ -113,4 +113,18 @@ test('submenus: one item is that item; none is nothing; the filter looks inside'
   assert.deepEqual(tidyItems([{ separator: true }, a, { separator: true }, { separator: true }, b, { separator: true }]), [a, { separator: true }, b]);
   const flat = flatItems([a, submenu('New', 'plus', [b, { label: 'C', run() {} }]), { separator: true }, { heading: true, label: 'H' }]);
   assert.deepEqual(flat.map((i) => `${(i.path ?? []).join('/')}:${i.label}`), [':A', 'New:B', 'New:C']);
+});
+
+test('Merge (0.66.1): offered when a folder is there; the answer as a copy\'s options', () => {
+  assert.equal(offersMerge([{ kind: 'same' }, { kind: 'differs' }]), false);
+  assert.equal(offersMerge([{ kind: 'checking' }, { kind: 'folder' }]), true);
+  assert.deepEqual(existsOptions('replace'), { onExists: 'replace' });
+  assert.deepEqual(existsOptions('skip'), { onExists: 'skip' });
+  assert.deepEqual(existsOptions(undefined), { onExists: 'keep' });
+  assert.deepEqual(existsOptions('nonsense'), { onExists: 'keep' });
+  assert.deepEqual(existsOptions('merge'), { onExists: 'merge', files: 'replace' });
+  assert.deepEqual(existsOptions('merge:skip'), { onExists: 'merge', files: 'skip' });
+  assert.deepEqual(existsOptions('merge:keep'), { onExists: 'merge', files: 'keep' });
+  assert.deepEqual(existsOptions('merge:rm'), { onExists: 'merge', files: 'replace' });
+  assert.deepEqual(MERGE_FILE_WAYS.map((w) => w.id), ['replace', 'skip', 'keep']);
 });

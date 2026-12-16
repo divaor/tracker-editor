@@ -3,7 +3,7 @@
 // difference is, and what a copy or making one side like the other does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkKey, choicePlan, compareListings, copyPlan, countStates, defaultChoice, folderChoice, folderChoices, nextDifference, presetChoice, presetChoices, safeRel, setChoice, syncPlan, syncUnits, toCheck, treeRows, withChecks } from '../app/js/folderCompare.js';
+import { checkKey, choicePlan, compareListings, copiedSame, copyPlan, countStates, defaultChoice, folderChoice, folderChoices, nextDifference, partsToRead, presetChoice, presetChoices, relInRoot, safeRel, setChoice, syncPlan, syncUnits, toCheck, topmostRels, treeRows, withChecks, withParts } from '../app/js/folderCompare.js';
 
 const T = 1_700_000_000_000;
 const file = (size, mtimeMs = T) => ({ dir: false, size, mtimeMs });
@@ -249,4 +249,29 @@ test('the plan: copies each way (and what they replace), deletions, what is left
   assert.equal(newer.replaceLeft, 2);
   assert.equal(newer.skipped, 3);
   assert.deepEqual([newer.deleteLeft, newer.deleteRight], [[], []]);
+});
+
+test('after a copy (0.66.1): only what it touched is read again, and what it copied counts as the same', () => {
+  const right = { app: { dir: true }, 'app/a.txt': { size: 1, mtimeMs: 5 }, 'app/old': { dir: true }, 'app/old/x': { size: 2, mtimeMs: 5 } };
+  // A file into a folder there; a file in a folder the right side did not have (the copy makes it): that folder.
+  assert.deepEqual(partsToRead(right, ['app/a.txt', 'app/Dev_Files/index.php', 'app/Dev_Files/sub/y.php', 'top.txt']), ['app/Dev_Files', 'app/a.txt', 'top.txt']);
+  assert.deepEqual(topmostRels(['a/b', 'a', 'a/b/c', 'ab']), ['a', 'ab']);
+  // The places read again replace what was at and under them; the rest stays.
+  const next = withParts(right, ['app/old', 'app/Dev_Files'], { 'app/Dev_Files': { dir: true }, 'app/Dev_Files/index.php': { size: 9, mtimeMs: 9_000_000 } });
+  assert.deepEqual(Object.keys(next).sort(), ['app', 'app/Dev_Files', 'app/Dev_Files/index.php', 'app/a.txt']);
+  const left = { app: { dir: true }, 'app/Dev_Files': { dir: true }, 'app/Dev_Files/index.php': { size: 9, mtimeMs: 1 }, 'app/a.txt': { size: 3, mtimeMs: 1 } };
+  // Copied to a server: a new time there, the same size: the same (not checked byte for byte again).
+  assert.deepEqual(copiedSame(left, next, ['app/Dev_Files', 'app/a.txt']), { 'app/Dev_Files/index.php': true });
+  const entries = compareListings(left, next);
+  assert.equal(entries.get('app/Dev_Files/index.php').state, 'unsure');
+  const checked = withChecks({}, entries, copiedSame(left, next, ['app/Dev_Files']));
+  assert.equal(compareListings(left, next, { checked }).get('app/Dev_Files/index.php').state, 'same');
+});
+
+test('a path inside a compared folder, here (any letter case on Windows) or on a server', () => {
+  assert.equal(relInRoot('C:\\Sites\\app', 'c:\\sites\\app\\Dev_Files'), 'Dev_Files');
+  assert.equal(relInRoot('remote://box/apps/app/', 'remote://box/apps/app'), '');
+  assert.equal(relInRoot('remote://box/apps/app', 'remote://box/apps/app2/x'), null);
+  assert.equal(relInRoot('/srv/a', '/srv/A/x'), null);
+  assert.equal(relInRoot('/srv/a', '/srv/a/b/c'), 'b/c');
 });

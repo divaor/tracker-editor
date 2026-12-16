@@ -94,4 +94,53 @@ function byParent(rels) {
   return groups;
 }
 
-module.exports = { skipper, safeRel, joinRel, listSide, sameFiles, existingRows, byParent, MAX_ENTRIES, SAME_MAX };
+/**
+ * Only some places under a folder listed again (0.66.1: after a copy into the comparison, the side it
+ * went to, not both whole trees: on FTP every file of a full listing costs a command). `rels` are
+ * places whose folder is there; each is listed as listSide lists (a folder with everything under it).
+ * Returns { entries: { rel: { dir, size, mtimeMs } }, gone: [rels not there] }. One listing per
+ * folder holding them; a server's file whose listing gives its time only to the minute is asked for
+ * its exact one, as listSide does.
+ */
+async function listParts(root, rels, { remote, isRemote, skip, max = MAX_ENTRIES }) {
+  const entries = {};
+  const gone = [];
+  let count = 0;
+  const add = (rel, e) => {
+    entries[rel] = e;
+    if (++count > max) throw new Error(`More than ${max.toLocaleString()} files and folders: compare a folder further down.`);
+  };
+  for (const [parent, list] of byParent(rels)) {
+    const dir = parent ? joinRel(root, parent, isRemote) : root;
+    const names = new Map(list.map((rel) => [rel.slice(rel.lastIndexOf('/') + 1), rel]));
+    const found = new Map();
+    if (isRemote(root)) {
+      for (const e of (await remote.list(dir)).entries) if (names.has(e.name) && !e.link) found.set(e.name, e);
+    } else {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!names.has(e.name) || e.isSymbolicLink() || !(e.isFile() || e.isDirectory())) continue;
+        const st = fs.statSync(nodePath.join(dir, e.name));
+        found.set(e.name, { dir: e.isDirectory(), size: e.isFile() ? st.size : 0, mtimeMs: Math.round(st.mtimeMs) });
+      }
+    }
+    for (const [name, rel] of names) {
+      const e = found.get(name);
+      if (!e || skip(rel)) {
+        gone.push(rel);
+        continue;
+      }
+      const full = joinRel(root, rel, isRemote);
+      let mtimeMs = e.mtimeMs ?? 0;
+      if (!e.dir && e.approxTime) mtimeMs = (await remote.entry(full).catch(() => null))?.mtimeMs ?? 0;
+      add(rel, { dir: Boolean(e.dir), size: e.dir ? 0 : (e.size ?? 0), mtimeMs });
+      if (!e.dir) continue;
+      const inner = await listSide(full, { remote, isRemote, skip: (r) => skip(`${rel}/${r}`), max: max - count }).catch((err) => {
+        throw /^More than/.test(err.message) ? new Error(`More than ${max.toLocaleString()} files and folders: compare a folder further down.`) : err;
+      });
+      for (const [r, x] of Object.entries(inner)) add(`${rel}/${r}`, x);
+    }
+  }
+  return { entries, gone };
+}
+
+module.exports = { skipper, safeRel, joinRel, listSide, listParts, sameFiles, existingRows, byParent, MAX_ENTRIES, SAME_MAX };

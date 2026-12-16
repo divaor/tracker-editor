@@ -280,7 +280,7 @@ export const REMOTE_CHANNELS = new Set([
   'archive:compress', 'archive:extract', 'archive:list', 'archive:stop',
   'ask:folders', 'ask:stop',
   'code:declarations', 'code:symbols',
-  'compare:copy', 'compare:remove', 'compare:same', 'compare:scan',
+  'compare:copy', 'compare:remove', 'compare:same', 'compare:scan', 'compare:scan-part',
   'disk:editorconfig', 'disk:expand-typed', 'disk:open', 'disk:open-typed', 'disk:read', 'disk:read-appended', 'disk:read-bytes', 'disk:stat', 'disk:watch', 'disk:write', 'disk:write-bytes',
   'folder:allow-parent', 'folder:allow-up', 'folder:chmod', 'folder:copy', 'folder:eol-convert', 'folder:eol-scan', 'folder:eol-stop', 'folder:eol-undo', 'folder:existing', 'folder:existing-compare',
   'folder:find', 'folder:find-names', 'folder:find-stop', 'folder:forget', 'folder:index', 'folder:list', 'folder:move', 'folder:new-file', 'folder:new-folder', 'folder:peek-bytes', 'folder:peek-text',

@@ -1962,11 +1962,8 @@ ipcMain.handle('transfer:stop', guard((_e, id) => {
 }));
 const sameServer = (paths, dir) => isRemote(dir) && paths.every((p) => isRemote(p) && remoteFiles.parseUri(p).id === remoteFiles.parseUri(dir).id);
 // Names already in a folder: asked about first ('folder:existing'); then `onExists` says what
-// happens to them: 'keep' (both: the new one gets " (2)"), 'skip' (left out) or 'replace'.
-// Replace never deletes first: the new one is copied or moved in under a free name, and only
-// then does the old one go (to the Recycle Bin here; on a server it is deleted) and the new one
-// take its name. A folder on a server is never replaced (what only it holds would be lost for
-// good): both are kept. Nothing is replaced by itself or by something inside it.
+// happens to them (placeExisting.cjs: keep, skip, replace, merge).
+const placeExisting = require('./placeExisting.cjs');
 const nameOf = (p) => (isRemote(p) ? path.posix.basename(remoteFiles.parseUri(p).path) : path.basename(p));
 const childOf = (dir, name) => {
   if (!isRemote(dir)) return path.join(dir, name);
@@ -2004,45 +2001,38 @@ function relation(source, target) {
   if (rs === rt || (ss.ino === st.ino && ss.dev === st.dev && ss.ino !== 0)) return 'same';
   return folders.isInside(rt, rs) ? 'inside' : null;
 }
-async function placeWithExisting(paths, dir, onExists, run) {
-  const taken = onExists === 'skip' || onExists === 'replace' ? await takenNames(dir) : null;
-  const sources = [];
-  const replacing = new Set();
-  for (const p of paths) {
-    const name = nameOf(p);
-    if (!taken || inFolder(p, dir) || !taken.has(name)) {
-      sources.push(p);
-      continue;
-    }
-    if (onExists === 'skip') continue;
-    const how = relation(p, childOf(dir, name));
-    if (how === 'same') continue;
-    if (how === 'inside') throw new Error(`${name} cannot replace the folder it is in.`);
-    sources.push(p);
-    if (!(isRemote(dir) && taken.isDir(name))) replacing.add(p);
-  }
-  if (!sources.length) return [];
-  const results = await run(sources);
-  for (const r of results) {
-    if (!replacing.has(r.from)) continue;
-    const name = nameOf(r.from);
-    const target = childOf(dir, name);
-    if (r.to === target) continue;
-    try {
-      if (isRemote(dir)) {
-        await remote.remove([target]);
-        r.to = await remote.rename(r.to, name);
-      } else {
-        await shell.trashItem(checkEntry(target));
-        fs.renameSync(r.to, target);
-        r.to = target;
-      }
-    } catch (err) {
-      r.kept = err.message;
-    }
-  }
-  return results;
+// What a folder holds, as paths (here or on a server).
+async function childrenOf(p) {
+  if (isRemote(p)) return (await remote.list(p)).entries.map((e) => childOf(p, e.name));
+  return fs.readdirSync(p).map((n) => path.join(p, n));
 }
+// Names already where something goes: placeExisting.cjs (keep, skip, replace, merge).
+const placeWithExisting = placeExisting.createPlacer({
+  takenNames,
+  inFolder,
+  relation,
+  entryAt: (p) => entryAt(p),
+  childrenOf,
+  childOf,
+  nameOf,
+  isRemote,
+  // The new one is in under a free name; the old one goes (Recycle Bin here, deleted on a server).
+  async replaceWith(dir, target, made, name) {
+    if (isRemote(dir)) {
+      await remote.remove([target]);
+      return remote.rename(made, name);
+    }
+    await shell.trashItem(checkEntry(target));
+    fs.renameSync(made, target);
+    return target;
+  },
+});
+// A move's source folder whose contents went elsewhere (a merge): removed when nothing is left in it.
+const removeIfEmpty = async (p) => {
+  if (isRemote(p)) return remote.removeEmptyDir(p);
+  if (!fs.readdirSync(p).length) fs.rmdirSync(checkEntry(p));
+};
+const existsWay = (opts) => placeExisting.fileWayOf(opts);
 ipcMain.handle('folder:existing', guard(async (_e, dir, names) => {
   if (!Array.isArray(names) || names.length > 5000) throw new Error('Nothing to check.');
   const taken = await takenNames(dir);
@@ -2075,21 +2065,21 @@ ipcMain.handle('folder:move', guard(async (_e, paths, dir, opts = {}) => {
   for (const p of paths) if (!isRemote(p)) checkEntry(p);
   if (!isRemote(dir)) checkDir(dir);
   const place = (job) =>
-    placeWithExisting(paths, dir, opts?.onExists, async (sources) => {
-      if (!isRemote(dir) && !sources.some(isRemote)) return folders.moveInto(sources, dir);
-      if (sameServer(sources, dir)) return remote.moveWithin(sources, dir);
+    placeWithExisting(paths, dir, opts?.onExists, async (sources, into) => {
+      if (!isRemote(into) && !sources.some(isRemote)) return folders.moveInto(sources, into);
+      if (sameServer(sources, into)) return remote.moveWithin(sources, into);
       // Between this computer and a server: copied, then the originals removed (from here, to the
       // Recycle Bin). Stopped part way, only what got there is removed here.
       let copies;
       try {
-        copies = await copyAcross(sources, dir, job);
+        copies = await copyAcross(sources, into, job);
       } catch (err) {
         for (const c of err.done ?? []) await (isRemote(c.from) ? remote.remove([c.from]) : shell.trashItem(c.from)).catch(() => {});
         throw err;
       }
       for (const c of copies) await (isRemote(c.from) ? remote.remove([c.from]) : shell.trashItem(c.from));
       return copies;
-    });
+    }, { ...existsWay(opts), emptied: removeIfEmpty });
   if (crossesDevices(paths, dir)) return startTransfer({ op: 'move', kind: isRemote(dir) ? (paths.some(isRemote) ? 'copy' : 'upload') : 'download', paths, dir }, place);
   return place(null);
 }));
@@ -2098,10 +2088,10 @@ ipcMain.handle('folder:copy', guard(async (_e, paths, dir, opts = {}) => {
   for (const p of paths) if (!isRemote(p) && !fs.existsSync(checkFile(p))) throw new Error(`${path.basename(p)} is not there any more.`);
   if (!isRemote(dir)) checkDir(dir);
   const place = (job) =>
-    placeWithExisting(paths, dir, opts?.onExists, (sources) => {
-      if (!isRemote(dir) && !sources.some(isRemote)) return folders.copyInto(sources, dir);
-      return copyAcross(sources, dir, job);
-    });
+    placeWithExisting(paths, dir, opts?.onExists, (sources, into) => {
+      if (!isRemote(into) && !sources.some(isRemote)) return folders.copyInto(sources, into);
+      return copyAcross(sources, into, job);
+    }, existsWay(opts));
   if (paths.some(isRemote) || isRemote(dir)) return startTransfer({ op: 'copy', kind: !isRemote(dir) ? 'download' : paths.every(isRemote) ? 'copy' : 'upload', paths, dir }, place);
   return place(null);
 }));
@@ -2125,8 +2115,8 @@ ipcMain.handle('folder:copy-in', guard(async (_e, paths, dir, opts = {}) => {
     }
   }
   if (!isRemote(dir)) checkDir(dir);
-  if (!isRemote(dir)) return placeWithExisting(sources, dir, opts?.onExists, (list) => folders.copyInto(list, dir));
-  return startTransfer({ op: 'copy-in', kind: 'upload', paths: sources, dir }, (job) => placeWithExisting(sources, dir, opts?.onExists, (list) => remote.copyInto(list, dir, { job })));
+  if (!isRemote(dir)) return placeWithExisting(sources, dir, opts?.onExists, (list, into) => folders.copyInto(list, into), existsWay(opts));
+  return startTransfer({ op: 'copy-in', kind: 'upload', paths: sources, dir }, (job) => placeWithExisting(sources, dir, opts?.onExists, (list, into) => remote.copyInto(list, into, { job }), existsWay(opts)));
 }));
 // Archives (folders on this computer; archives.cjs: 7-Zip in WebAssembly, in a worker behind a
 // jail): what one holds, extracting it (into its own folder, or a new folder beside it, through a
@@ -2300,6 +2290,11 @@ ipcMain.handle('compare:scan', guard(async (_e, left, right, opts = {}) => {
   const io = { remote, isRemote, skip: folderCompare.skipper({ all: Boolean(opts?.all), hidden: opts?.hidden !== false }) };
   const [l, r] = await Promise.all([folderCompare.listSide(compareRoot(left), io), folderCompare.listSide(compareRoot(right), io)]);
   return { left: l, right: r };
+}));
+// Only some places on one side listed again (after a copy or a removal there): { entries, gone }.
+ipcMain.handle('compare:scan-part', guard(async (_e, root, rels, opts = {}) => {
+  const io = { remote, isRemote, skip: folderCompare.skipper({ all: Boolean(opts?.all), hidden: opts?.hidden !== false }) };
+  return folderCompare.listParts(compareRoot(root), compareRels(rels), io);
 }));
 // Files with the same size and another date: the same bytes? { rel: true | false | null (could not tell) }.
 ipcMain.handle('compare:same', guard(async (_e, left, right, rels) => {

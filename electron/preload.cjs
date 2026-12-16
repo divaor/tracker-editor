@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('desktop', {
   // Two folders compared (here or on servers): listed, files checked byte for byte, copies and removals by relative path.
   compare: {
     scan: (left, right, opts) => ipcRenderer.invoke('compare:scan', left, right, opts),
+    // Only `rels` on one side listed again (after a copy there): { entries, gone }.
+    scanPart: (root, rels, opts) => ipcRenderer.invoke('compare:scan-part', root, rels, opts),
     same: (left, right, rels) => ipcRenderer.invoke('compare:same', left, right, rels),
     copy: (from, to, rels) => ipcRenderer.invoke('compare:copy', from, to, rels),
     remove: (root, rels) => ipcRenderer.invoke('compare:remove', root, rels),
@@ -146,7 +148,8 @@ contextBridge.exposeInMainWorld('desktop', {
     newFile: (dir, name, opts) => ipcRenderer.invoke('folder:new-file', dir, name, opts),
     newFolder: (dir, name) => ipcRenderer.invoke('folder:new-folder', dir, name),
     rename: (from, name) => ipcRenderer.invoke('folder:rename', from, name),
-    // `opts.onExists`: 'keep' (both, "name (2)"), 'replace' or 'skip' for names already in `dir`.
+    // `opts.onExists`: 'keep' (both, "name (2)"), 'replace' or 'skip' for names already in `dir`; 'merge'
+    // (a folder there takes what the one coming in holds, at every level; `opts.files` for files there: replace, keep, skip).
     // To, from or between servers they return { transfer: id } at once and go on in the
     // background (see `transfers`); otherwise [{ from, to }].
     move: (paths, dir, opts) => ipcRenderer.invoke('folder:move', paths, dir, opts),

@@ -413,6 +413,69 @@ export function filesUnder(entries, rel) {
   return [...entries.values()].filter((e) => !e.dir && (e.rel === rel || e.rel.startsWith(`${rel}/`)));
 }
 
+// ---- Reading again only what a copy changed (0.66.1) ----
+// After a copy into one side, that side's places are listed again (compare:scan-part), not both
+// whole trees: on a server, every folder of a full listing is a request (and on FTP every file too).
+
+const under = (rel, part) => rel === part || rel.startsWith(`${part}/`);
+/** `rels` without the ones inside another of them. */
+export function topmostRels(rels) {
+  const sorted = [...new Set(rels)].sort();
+  const out = [];
+  for (const rel of sorted) if (!out.some((p) => under(rel, p))) out.push(rel);
+  return out;
+}
+
+/**
+ * The places to read again on a side (its listing `side`, as before the copy) after `rels` went
+ * there: each rel, or the highest folder above it that the side did not have (the copy made it).
+ */
+export function partsToRead(side = {}, rels = []) {
+  return topmostRels(
+    rels.map((rel) => {
+      const names = rel.split('/');
+      for (let i = 1; i < names.length; i++) {
+        const above = names.slice(0, i).join('/');
+        if (!side[above]) return above;
+      }
+      return rel;
+    }),
+  );
+}
+
+/** A side's listing with `parts` read again: what was at or under each is replaced by `entries`. */
+export function withParts(side = {}, parts = [], entries = {}) {
+  const out = {};
+  for (const [rel, e] of Object.entries(side)) if (!parts.some((p) => under(rel, p))) out[rel] = e;
+  return Object.assign(out, entries);
+}
+
+/**
+ * What a copy just made the same: { rel: true } for each file at or under `rels` that both listings
+ * now have with one size (a copy to a server gets the time it was written, so it would otherwise
+ * be compared byte for byte again).
+ */
+export function copiedSame(left = {}, right = {}, rels = []) {
+  const out = {};
+  for (const [rel, l] of Object.entries(left)) {
+    const r = right[rel];
+    if (l.dir || !r || r.dir || l.size !== r.size || !rels.some((p) => under(rel, p))) continue;
+    out[rel] = true;
+  }
+  return out;
+}
+
+/** `p` as a relative path inside `root` ('' for the root itself; here or remote://), or null when it is not in it. */
+export function relInRoot(root, p) {
+  const norm = (x) => String(x ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const [r, q] = [norm(root), norm(p)];
+  if (!r || !q) return null;
+  // Windows' paths (a drive, a share) are the same in any letter case.
+  const fold = /^[a-z]:/i.test(r) || r.startsWith('//') ? (x) => x.toLowerCase() : (x) => x;
+  if (fold(q) === fold(r)) return '';
+  return fold(q).startsWith(`${fold(r)}/`) ? q.slice(r.length + 1) : null;
+}
+
 /** A comparison's name for its tab: "site ↔ site", with where each one is when the names match. */
 export function compareTitle(left, right) {
   if (!left || !right) return left || right || 'Comparison';

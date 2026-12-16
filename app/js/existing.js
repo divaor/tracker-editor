@@ -54,6 +54,24 @@ export function existingSummary(rows, total = rows.length) {
   return { allSame: false, text: parts.length ? `${parts.join(', ')}.` : '' };
 }
 
+/** Ways a file whose name is there already can go when folders are merged (0.66.1). */
+export const MERGE_FILE_WAYS = [
+  { id: 'replace', label: 'Replace them' },
+  { id: 'skip', label: 'Keep the ones there' },
+  { id: 'keep', label: 'Keep both (a number on the new ones)' },
+];
+/** Whether the dialog offers Merge: some name is a folder on both sides. */
+export const offersMerge = (rows) => rows.some((r) => r.kind === 'folder');
+/**
+ * The dialog's answer as a copy's or move's options: 'replace' | 'keep' | 'skip' → { onExists },
+ * 'merge' or 'merge:<files>' → { onExists: 'merge', files }.
+ */
+export function existsOptions(how) {
+  const [way, files] = String(how ?? 'keep').split(':');
+  if (way === 'merge') return { onExists: 'merge', files: MERGE_FILE_WAYS.some((w) => w.id === files) ? files : 'replace' };
+  return { onExists: ['replace', 'keep', 'skip'].includes(way) ? way : 'keep' };
+}
+
 /** Whether the dialog can show a row's lines: two text files, each at most `max` bytes. */
 export const showsLines = (row, { isText, max = 2 * 1024 * 1024 } = {}) =>
   row?.kind === 'differs' && Boolean(isText?.(row.name)) && (row.sizes ?? []).every((n) => n != null && n <= max);

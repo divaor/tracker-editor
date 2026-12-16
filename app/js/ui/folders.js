@@ -1,5 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../../vendor/preact-htm.js';
-import { canDragOut, draggedPaths, draggedTab, dropped, isOwnDrop, onDragOutEnd, startDragOut } from '../dragOut.js';
+import { canDragOut, draggedPaths, draggedTab, dropEffectFor, dropped, isOwnDrop, onDragOutEnd, startDragOut } from '../dragOut.js';
 import { baseName, folderLabel, FOLDER_SORTS, fullCrumbs, isImageName, isLockedName, isWithin, modeString, moveSectionTo, nameMatcher, openPlacement, opensHere, opensInEditor, peekKind, pushRecent, quotePath, rangeOf, renameRange, replaceSection, rootOf, samePath, sectionStart, selectionSummary, shownSectionOf, sortsUp, toggleFavorite, topmost, treeRows, upOf, withCurrent } from '../folders.js';
 import { formatBytes, timeAgo } from '../format.js';
 import { getSettings, isLocal, saveSettings } from '../settings.js';
@@ -24,7 +24,7 @@ import { folderGroupOf } from '../tabViews.js';
 import { extractedMessage, isArchiveName, laterVolume, stemOf, topsToAsk } from '../archives.js';
 import { ArchivePasswordDialog, CompressDialog, ExtractDialog, isKnownArchive } from './archives.js';
 import { childOf, newTextFile } from '../newText.js';
-import { childIn, existingSummary, existingWords, showsLines, unifiedRows } from '../existing.js';
+import { childIn, existsOptions, existingSummary, existingWords, MERGE_FILE_WAYS, offersMerge, showsLines, unifiedRows } from '../existing.js';
 import { blankDiagram, diagramFileName } from '../drawio.js';
 
 // "Git: branch main, 2 ahead … · 3 changed files" for a folder's branch chip.
@@ -178,6 +178,10 @@ export function ExistsDialog({ names, target, sources, onChoose, onClose, onComp
   }, []);
   const summary = existingSummary(rows, names.length);
   const shown = rows.slice(0, 50);
+  // A folder there already (0.66.1): Merge puts what the one coming in holds into it, at every level.
+  const merge = offersMerge(rows);
+  const [files, setFiles] = useState('replace');
+  const gone = onServer ? 'deleted from the server for good' : isAndroidApp() ? 'deleted for good' : `sent to ${binName()}`;
   const status = (row) => {
     const w = existingWords(row);
     const lines = showsLines(row, { isText: opensInEditor });
@@ -189,7 +193,9 @@ export function ExistsDialog({ names, target, sources, onChoose, onClose, onComp
     footer=${html`<button type="button" class="btn ghost" onClick=${onClose}>Cancel</button><span class="spacer" />
       <button type="button" class="btn ${summary.allSame ? 'primary' : ''}" onClick=${() => onChoose('skip')} title="Leave out the ones with these names">Skip</button>
       <button type="button" class="btn" onClick=${() => onChoose('keep')} title="The new ones get a number: name (2)">Keep both</button>
-      <button type="button" class="btn ${summary.allSame ? '' : 'primary'}" onClick=${() => onChoose('replace')}>Replace</button>`}>
+      <button type="button" class="btn ${summary.allSame || merge ? '' : 'primary'}" onClick=${() => onChoose('replace')}
+        title=${merge ? (onServer ? 'A folder on a server is never replaced: both are kept' : 'The folders there go away whole, with everything in them') : ''}>Replace</button>
+      ${merge && html`<button type="button" class="btn ${summary.allSame ? '' : 'primary'}" onClick=${() => onChoose(`merge:${files}`)} title="What the folders hold is put together">Merge</button>`}`}>
     <p>${names.length === 1 ? html`<strong>${names[0]}</strong> is` : `${names.length} items with these names are`} already in <strong>${baseName(onServer ? remoteParts(target).path || '/' : target)}</strong>.</p>
     ${names.length === 1 && comparing && html`<div class="exists-one">${status(rows[0])}</div>`}
     ${names.length > 1 &&
@@ -198,7 +204,16 @@ export function ExistsDialog({ names, target, sources, onChoose, onClose, onComp
       ${names.length > shown.length && html`<li class="muted">and ${names.length - shown.length} more</li>`}</ul>`}
     ${names.length === 1 && open && html`<${ExistingLines} row=${rows[0]} onCompare=${onCompare} />`}
     ${summary.text && html`<p class=${`notice small ${summary.allSame ? 'ok' : ''}`}><${Icon} name=${summary.allSame ? 'check' : 'info'} size=${14} /><span>${summary.text}</span></p>`}
-    <p class="muted small">Replace: the ones there ${onServer ? 'are deleted from the server for good' : isAndroidApp() ? 'are deleted for good' : `go to ${binName()}`}. Keep both: the new ones get a number, as “name (2)”. Skip: those are left out.</p>
+    ${merge &&
+    html`<div class="exists-merge">
+      <p><strong>Merge</strong> puts what ${names.length === 1 ? 'the folder' : 'each folder'} coming in holds into the one there, folder by folder: files only in the new one are added, the rest stays.</p>
+      <label class="field-inline"><span>Files with the same name inside</span>
+        <select value=${files} onChange=${(ev) => setFiles(ev.target.value)}>
+          ${MERGE_FILE_WAYS.map((w) => html`<option value=${w.id}>${w.label}</option>`)}
+        </select></label>
+      ${files === 'replace' && html`<p class="muted small">The ones replaced are ${gone}.</p>`}
+    </div>`}
+    <p class="muted small">Replace: the ones there ${onServer ? 'are deleted from the server for good (a folder there is kept, and the new one gets a number)' : isAndroidApp() ? 'are deleted for good' : `go to ${binName()}`}. Keep both: the new ones get a number, as “name (2)”. Skip: those are left out.</p>
   </${Modal}>`;
 }
 
@@ -276,6 +291,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   const [menu, setMenu] = useState(null); // { entry (null: the folder itself), at }
   const [confirm, setConfirm] = useState(null); // entries to delete
   const [dropTarget, setDropTarget] = useState(null);
+  const [dropHow, setDropHow] = useState('move'); // shown on the row a drop goes to
   const [, setClipVersion] = useState(0);
   // The tree: folders opened in place (their chevron) and what they hold, as listed.
   const [viewing, setViewing] = useState(null); // the file shown large (Space)
@@ -589,8 +605,8 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     const onPaste = async (e) => {
       if (!now.current.inList()) return;
       e.preventDefault();
-      // Where it goes: the folder worked in when Ctrl+V was pressed.
-      const target = now.current.workDir();
+      // Where it goes: the folder picked, else the folder worked in when Ctrl+V was pressed.
+      const target = now.current.pasteDir();
       const files = [...(e.clipboardData?.files ?? [])];
       const text = e.clipboardData?.getData('text/plain') ?? '';
       // What was cut or copied here, when the clipboard still holds it (as files, or as their paths);
@@ -807,6 +823,14 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     const parent = dirOf(e.path);
     return !live.includes(parent) && shown.has(parent) ? parent : (sectionOf(e.path) ?? dir);
   };
+  // Where Ctrl+V and Paste put things: a folder picked alone (open or not, as in a tree like VS Code's),
+  // unless it is one of what was cut or copied; otherwise the folder worked in. Until 0.66.1 a closed
+  // folder picked gave its parent, so folders cut and pasted "into" another stayed where they were.
+  const pasteDir = () => {
+    const e = cursor && byPath.get(cursor);
+    const alone = e?.dir && selected.size === 1 && selected.has(e.path);
+    return alone && !(clip?.paths ?? []).includes(e.path) ? e.path : workDir();
+  };
   // The folder all of `items` are in (several folders: the one shown).
   const folderOf = (items) => {
     const parents = new Set(items.map((e) => dirOf(e.path ?? e)));
@@ -957,14 +981,17 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
   };
   // `eol`: a tab's copy takes the line endings of the folder's place.
   const copyIn = (files, target, eol) => askExisting([...files].map((f) => f.name).filter(Boolean), target, (onExists) => copyInNow(files, target, onExists, eol), [...files]);
-  const moveNow = async (paths, target, onExists) => {
+  const moveNow = async (paths, target, how) => {
     const since = picks.current;
+    const opts = existsOptions(how);
     try {
       if (paths.every((p) => dirOf(p) === target)) return toast(`${paths.length === 1 ? baseName(paths[0]) : count(paths.length, 'item')} ${paths.length === 1 ? 'is' : 'are'} already in ${baseName(target)}.`);
-      const moves = await bridge.move(paths, target, { onExists });
+      const moves = await bridge.move(paths, target, opts);
       if (moves.transfer) return; // To or from a server: in the background (the Transfers card).
-      if (!moves.length) return onExists === 'skip' && toast('Nothing was moved: those are there already.');
-      await after({ moves, since }, `Moved ${count(moves.length, 'item')} to ${baseName(target)}`, async () => {
+      if (!moves.length) return opts.onExists !== 'keep' && toast('Nothing was moved: those are there already.');
+      // Merged into folders there: no Undo (the folders they came from may be gone, files replaced went to the bin).
+      const merged = moves.some((m) => m.merged);
+      await after({ moves, since }, merged ? `Merged into ${baseName(target)}: moved ${count(moves.length, 'item')}` : `Moved ${count(moves.length, 'item')} to ${baseName(target)}`, merged ? null : async () => {
         const back = [];
         for (const m of moves) back.push(...(await bridge.move([m.to], dirOf(m.from)).catch((err) => (fail(err), []))));
         after({ moves: back });
@@ -973,23 +1000,24 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
       fail(err);
     }
   };
-  const copyNow = async (paths, target, onExists) => {
+  const copyNow = async (paths, target, how) => {
     const since = picks.current;
     try {
-      const copies = await bridge.copy(paths, target, { onExists });
+      const copies = await bridge.copy(paths, target, existsOptions(how));
       if (copies.transfer) return;
       if (!copies.length) return toast('Nothing was copied: those are there already.');
-      await after({ made: copies.map((c) => c.to), since }, `Copied ${count(copies.length, 'item')}${target === dir ? '' : ` to ${baseName(target)}`}`, () =>
+      const merged = copies.some((c) => c.merged);
+      await after({ made: copies.filter((c) => !c.merged).map((c) => c.to), since }, merged ? `Merged into ${baseName(target)}: copied ${count(copies.length, 'item')}` : `Copied ${count(copies.length, 'item')}${target === dir ? '' : ` to ${baseName(target)}`}`, merged ? null : () =>
         bridge.trash(copies.map((c) => c.to)).then(() => load(), fail),
       );
     } catch (err) {
       fail(err);
     }
   };
-  const copyInNow = async (files, target, onExists, eol) => {
+  const copyInNow = async (files, target, how, eol) => {
     const since = picks.current;
     try {
-      const copies = await bridge.copyIn(files, target, { onExists, ...(eol ? { eol } : {}) });
+      const copies = await bridge.copyIn(files, target, { ...existsOptions(how), ...(eol ? { eol } : {}) });
       if (copies.transfer) return;
       if (!copies.length) return toast('Nothing was added: those are there already.');
       await after({ made: copies.map((c) => c.to), since }, `Added ${count(copies.length, 'item')}${target === dir ? '' : ` to ${baseName(target)}`}`, () =>
@@ -1060,7 +1088,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     bridge.paste().catch(fail);
   };
 
-  now.current = { inList, targets, setClip, workDir, pasteInto, startDiagram, isArchive: (e) => isArchive(e) };
+  now.current = { inList, targets, setClip, workDir, pasteDir, pasteInto, startDiagram, isArchive: (e) => isArchive(e) };
 
   // ---- Archives (folders on this computer: 7-Zip in the main process) ----
 
@@ -1245,7 +1273,10 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
     if (draggedPaths().includes(target) || inside?.includes(target)) return;
     ev.preventDefault();
     ev.stopPropagation();
-    ev.dataTransfer.dropEffect = ev.ctrlKey || (!draggedPaths().length && !inside) || draggedTab() ? 'copy' : 'move';
+    // What the drop does (onDrop decides it the same way); the effect asked for is one the drag allows.
+    const how = ev.ctrlKey || (!draggedPaths().length && !inside) || draggedTab() ? 'copy' : 'move';
+    ev.dataTransfer.dropEffect = dropEffectFor(ev.dataTransfer, how);
+    setDropHow(how);
     setDropTarget(target);
   };
   const onDrop = (ev, target) => {
@@ -1733,6 +1764,7 @@ export function FoldersView({ settings, activeKey, openKeys, actions }) {
         : html`<span class="spacer" />
             ${!e.dir && renaming !== e.path && html`<span class="muted small folder-meta" title=${e.mtimeMs ? new Date(e.mtimeMs).toLocaleString() : ''}>${formatBytes(e.size)}${e.mtimeMs ? ` · ${timeAgo(new Date(e.mtimeMs).toISOString())}` : ''}</span>`}
             ${perms && e.mode !== undefined && renaming !== e.path && html`<code class="folder-perms" title=${`${e.owner ?? ''} ${e.group ?? ''}`.trim()}>${modeString(e.mode, e.dir)}</code>`}`}
+      ${dropTarget === e.path && e.dir && html`<span class="drop-how" aria-hidden="true">${dropHow === 'copy' ? 'Copy into it' : 'Move into it'}</span>`}
     </div>`;
   };
   // Details: column headers that sort (again: the other way).
